@@ -6,6 +6,7 @@ Please report a vulnerability, or any surveillance data you find in this reposit
 
 ## What the design protects
 
+- **Real data needs an agreement.** The build, the tools and the web app refuse real tables unless a complete data-sharing agreement in force is recorded on the computer (`agreement.local.json`, outside Git), naming the signed document by its SHA-256. `python build_agent_data.py --purge` deletes the real tables when it ends.
 - **The data.** Only `build_agent_data.py` reads the project's files, on the user's computer. The sources hold aggregate weekly counts per district, with no patient records. The repository holds no data, and a test fails if a data file is tracked.
 - **The browser.** Model output is inserted as text and never runs as code. A Content-Security-Policy restricts scripts to the app itself, and no asset is loaded from outside.
 - **The web app.** It refuses to start on a reachable host without a password. Sessions are signed and end after 12 hours or a restart, and unlock attempts are limited per address.

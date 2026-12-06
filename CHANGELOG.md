@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- **Added:** a data-sharing agreement lock (`mdo_agent/agreement.py`). Real tables are built, read by the tools and served by the web app only while `agreement.local.json` records a complete agreement in force, with the SHA-256 of the signed document; `build_agent_data.py --purge` deletes them when it ends. Synthetic tables need nothing. **Breaking for real-data users:** create `agreement.local.json` from the example before the next run.
+
 ## 0.1.0 (2026-11-04)
 
 First version, tested offline and not yet with the live model.
