@@ -132,11 +132,14 @@ def make_project(root: Path) -> None:
                  columns=["check", "year", "item", "reference", "parsed", "diff", "status"]).to_csv(proc / "validation_checks.csv", index=False)
     (proc / "regions.geojson").write_text(json.dumps(geometry()), encoding="utf-8")
 
-    # Model tables: invented figures in the shape of two of them; the others are absent, as after a build without the models.
+    # Model tables: invented figures in the shape of three of them; the others are absent, as after a build without the models.
     pd.DataFrame([("Meningitis", 2018, 1.1, 0.9, 1.3, 1.2, 1.0, 1.4), ("Meningitis", 2024, 1.4, 1.1, 1.8, 1.5, 1.2, 1.9), ("Measles", 2024, 0.8, 0.6, 1.0, 0.8, 0.6, 1.1)],
                  columns=["disease", "year", "irr", "lo", "hi", "irr_ppml", "lo_ppml", "hi_ppml"]).to_csv(models / "t03_year_irr_long.csv", index=False)
     pd.DataFrame([("Agadez", "12.0% (9.0%–15.0%)", "0.5% (0.1%–1.0%)", "–", "–")], columns=["Region", "Meningitis", "Measles", "Cholera", "Diphtheria"]).to_csv(models / "t15_cfr_by_region.csv", index=False)
-    assert {"t03_year_irr_long", "t15_cfr_by_region"} <= set(MODEL_TABLES)
+    # Its deaths and crude case fatality must not be copied by the build (a national total of deaths).
+    pd.DataFrame([("Meningitis", 190, "1 200", "70", "5.8%", "1.10", "1.20 (7 df)", "0.31")],
+                 columns=["Disease", "District-years", "Cases", "Deaths", "Crude CFR", "Dispersion φ", "F (regions)", "p (regions)"]).to_csv(models / "t14_cfr_models.csv", index=False)
+    assert {"t03_year_irr_long", "t14_cfr_models", "t15_cfr_by_region"} <= set(MODEL_TABLES)
 
 
 def build(out: Path) -> dict:

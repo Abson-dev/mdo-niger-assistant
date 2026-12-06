@@ -7,11 +7,14 @@ The cautions come from the tool that made the table, so the model cannot leave t
 from __future__ import annotations
 
 import math
+import re
 
 import pandas as pd
 
 CHARTS = ("table", "line", "bar", "scatter", "heatmap", "map")
 TIME_COLUMNS = ("year", "week")
+# Rates that follow a death count given as a range (mdo_agent/masking.py).
+RATE_OF = {"cfr_pct": ["deaths", "total_deaths"], "investigated_pct": ["deaths_notified", "deaths_investigated"]}
 
 
 class PublishError(ValueError):
@@ -38,6 +41,15 @@ def _need(df: pd.DataFrame, col: str, role: str) -> None:
         raise PublishError(f"No column '{col}'.")
 
 
+def ranged(df: pd.DataFrame, col: str) -> bool:
+    """Whether a column is a death count or rate (or one of its bounds) that is a range in some rows, because it
+    includes masked small counts. A chart would draw one bound, or leave a gap, as if it were the value."""
+    m = re.fullmatch(r"(.+?)(?:_low|_high)?(_\d{4})?", col)
+    base, year = m[1], m[2] or ""
+    cells = [f"{b}_masked_cells{year}" for b in RATE_OF.get(base, [base])]
+    return any(c in df.columns and df[c].fillna(0).gt(0).any() for c in cells)
+
+
 def check_chart(df: pd.DataFrame, chart: str, x: str, y: str, series: str, limits: dict, regions: set[str]) -> None:
     if chart not in CHARTS:
         raise PublishError(f"Chart must be one of {', '.join(CHARTS)}.")
@@ -47,6 +59,10 @@ def check_chart(df: pd.DataFrame, chart: str, x: str, y: str, series: str, limit
     _need(df, y, "y")
     if series:
         _need(df, series, "series")
+    for col in (x, y, series):
+        if col and ranged(df, col):
+            raise PublishError(f"Column '{col}' is a range in some rows (it includes masked small counts): publish a table, "
+                               "or chart another column such as cases.")
     if chart == "map":
         if not _numeric(df, y):
             raise PublishError(f"Column '{y}' is not numeric.")

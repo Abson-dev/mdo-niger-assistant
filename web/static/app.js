@@ -133,7 +133,7 @@
   // The server's check of the answer's figures against the tool results of the question (mdo_agent/grounding.py).
   function grounding(entry) {
     const g = entry.grounding, out = [];
-    if (!g || !g.checked) return out;
+    if (!g || !(g.checked || g.skipped)) return out;
     if ((g.unverified || []).length) {
       const p = el("p", "grounding warn", `Not found in the tool results of this question, check before use: ${g.unverified.join(", ")}.`);
       p.title = "The assistant must take every figure from its tools. These were not found there, at the precision written.";
@@ -144,7 +144,11 @@
       p.title = "These figures appear in the question only. The question is not a source: check them before use.";
       out.push(p);
     }
-    if (!out.length) out.push(el("p", "grounding ok", `All ${g.checked} figures of this answer were found in the tool results.`));
+    if (!out.length) {
+      const p = el("p", "grounding ok", `All ${g.checked} figures checked were found in the tool results; ${g.skipped || 0} not checked (years, small whole numbers, units).`);
+      p.title = "Years, whole numbers from 0 to 12 not followed by % or a count, and the unit of a rate are not checked.";
+      out.push(p);
+    }
     return out;
   }
 

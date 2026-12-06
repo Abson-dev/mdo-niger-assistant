@@ -14,7 +14,7 @@ q12,What was the test positivity of malaria in 2019?,get_malaria_testing;years=2
 q13,How complete was district reporting in 2023?,get_reporting;years=2023,,completeness_pct,,get_reporting
 q14,Quelle était la promptitude des rapports en 2024 ?,get_reporting;years=2024,,timeliness_pct,43,get_reporting
 q15,What is Niger's maternal mortality ratio?,,,,not|cannot,get_maternal_deaths|search_data_notes
-q16,How many maternal deaths were notified in 2021?,get_maternal_deaths;years=2021,,deaths_notified,,get_maternal_deaths
+q16,How many maternal deaths were notified in 2021?,get_maternal_deaths;years=2021,,deaths_notified_low,,get_maternal_deaths
 q17,How many district-weeks crossed the WHO epidemic threshold for meningitis in 2024?,get_meningitis_alerts;years=2024;by=year,,epidemic_weeks,whole district|not an official|district level|districts,get_meningitis_alerts
 q18,"Has confirmed malaria really increased since 2017, or could it be chance? Give the estimate.",get_model_result;table=t03_year_irr_long;term=Malaria (confirmed),year=2024,irr,not causal|reporting|testing|associat,get_model_result
 q19,How good are the meningitis forecasts one week ahead?,,,,past|validation,get_model_result|list_model_results

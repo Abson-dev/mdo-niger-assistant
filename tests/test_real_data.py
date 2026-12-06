@@ -16,7 +16,11 @@ def test_national_series_equal_the_project(rows):
     for disease in a.disease.unique():
         mine, _ = rows(tools.get_disease_trend, disease=disease)
         theirs = a[a.disease == disease].sort_values("year")
-        assert mine.cases.tolist() == theirs.cases.tolist() and mine.deaths.tolist() == theirs.deaths.tolist()
+        assert mine.cases.tolist() == theirs.cases.tolist()
+        # Deaths are summed from the masked district weeks: exact where no week is masked, otherwise a range. Reports not
+        # received are left out, so the project's figure is never below the exact value or the low bound.
+        low = mine.deaths_low if "deaths_low" in mine.columns else mine.deaths
+        assert (low.to_numpy() <= theirs.deaths.to_numpy()).all()
 
 
 def test_the_cut_to_a_week_matches_the_long_table(rows):

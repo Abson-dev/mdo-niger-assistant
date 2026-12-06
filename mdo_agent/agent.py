@@ -79,11 +79,11 @@ class MdoAgent:
             elif timed_out or last.stop_reason == "tool_use":
                 # A question that uses up its time or its tool rounds says so rather than end on nothing.
                 text = (text + "\n\n[Stopped at the limit for one question: narrow it and ask again.]").strip()
-        # Every figure must come from this question's tool results or the fixed texts the server gives the model.
-        # Neither the question nor the earlier turns (sent back by the browser) count as sources.
+        # Every figure must come from this question's tool results. Neither the question, the earlier turns (sent back
+        # by the browser), nor the instructions count as sources.
         checked = grounding.empty()
         if text and not refused:
-            checked = grounding.check(text, list(tools.OUTPUTS) + [SYSTEM] + [t.description or "" for t in tools.TOOLS], question)
+            checked = grounding.check(text, list(tools.OUTPUTS), question)
         # Keep only the question and the final answer in the history (append-only).
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text or "(no text)"}]
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(tools.RESULTS, tools.LIMITS, tools.regions())

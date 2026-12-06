@@ -11,22 +11,28 @@ from pathlib import Path
 
 from .catalog import DISEASES
 
+# A total of deaths summed from the masked district weeks: exact, or empty with its range (mdo_agent/masking.py).
+DEATHS = ["deaths", "deaths_low", "deaths_high", "deaths_masked_cells"]
+CFR = ["cfr_pct", "cfr_pct_low", "cfr_pct_high"]
+MATERNAL = [f"{c}{s}" for c in ("deaths_notified", "deaths_investigated") for s in ("", "_low", "_high", "_masked_cells")]
+
 # Built from the project's processed tables (build_agent_data.py).
 ALLOWED: dict[str, list[str]] = {
-    "annual": ["disease", "year", "level", "region", "place", "cases", "deaths", "population", "cfr_pct", "incidence_per_100k", "through_week", "partial_year"],
-    "weekly": ["disease", "year", "week", "level", "place", "cases", "deaths", "reports_not_received"],
+    "annual": ["disease", "year", "level", "region", "place", "cases", *DEATHS, "population", *CFR, "incidence_per_100k", "through_week", "partial_year"],
+    "weekly": ["disease", "year", "week", "level", "place", "cases", *DEATHS, "reports_not_received"],
     "district_week": ["year", "week", "region", "district", "disease", "cases", "deaths", "report", "deaths_masked"],
-    "disease_summary": ["disease", "years_reported", "first_year", "last_year", "total_cases", "total_deaths", "cfr_pct", "peak_year", "peak_cases"],
+    "disease_summary": ["disease", "years_reported", "first_year", "last_year", "total_cases", "total_deaths", "total_deaths_low", "total_deaths_high",
+                        "total_deaths_masked_cells", *CFR, "peak_year", "peak_cases"],
     "years": ["year", "last_week", "districts", "population", "complete"],
     "places": ["district", "region"],
     "reporting_grid": ["year", "week", "region", "district", "status", "received", "on_time"],
     "reporting_2024": ["year", "through_week", "level", "name", "completeness_pct", "timeliness_pct", "region"],
-    "maternal_deaths_year": ["level", "year", "region", "place", "deaths_notified", "deaths_investigated"],
-    "maternal_deaths_week": ["level", "year", "week", "region", "place", "deaths_notified", "deaths_investigated",
-                             "deaths_notified_masked", "deaths_investigated_masked"],
+    "maternal_deaths_year": ["level", "year", "region", "place", *MATERNAL],
+    "maternal_deaths_week": ["level", "year", "week", "region", "place", *MATERNAL, "deaths_notified_masked", "deaths_investigated_masked"],
     "malaria_testing": ["year", "level", "place", "tested", "positive", "positivity_pct"],
     "dhis2_vs_workbook": ["disease", "week", "workbook_cases", "dhis2_cases"],
-    "dhis2_region_week": ["disease", "week", "region", "cases", "deaths"],
+    # DHIS2 deaths by region are not kept: with the workbook's district weeks they could give a masked count back.
+    "dhis2_region_week": ["disease", "week", "region", "cases"],
     "dhis2_completeness": ["week", "region", "completeness_pct"],
     "meningitis_week": ["year", "week", "region", "district", "population", "cases", "rate_per_100k", "status"],
     "validation_checks": ["check", "year", "item", "reference", "parsed", "diff", "status"],
@@ -47,7 +53,9 @@ ALLOWED: dict[str, list[str]] = {
     "models/t12_forecast_accuracy": ["Disease", "Horizon", "Weeks", "MAE: NB autoregression", "MAE: harmonic NB", "MAE: seasonal naive",
                                      "Skill vs naive", "90% interval coverage (NB autoregression)"],
     "models/t13_reporting_logit": ["Variable", "Odds ratio (95% CI)", "p"],
-    "models/t14_cfr_models": ["Disease", "District-years", "Cases", "Deaths", "Crude CFR", "Dispersion \u03c6", "F (regions)", "p (regions)"],
+    # Deaths and Crude CFR are not copied (WITHHELD_MODEL_COLUMNS in build_agent_data.py): national totals of deaths not
+    # built from the masked district weeks.
+    "models/t14_cfr_models": ["Disease", "District-years", "Cases","Dispersion \u03c6", "F (regions)", "p (regions)"],
     "models/t15_cfr_by_region": ["Region"],
     "models/t16_outbreak_alarms": ["Disease", "Year", "Weeks monitored", "Alarm weeks", "First alarm week", "Last alarm week"],
 }

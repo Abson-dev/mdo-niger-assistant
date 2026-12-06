@@ -35,6 +35,9 @@ def show(answer, sources: bool) -> None:
         print("From the question, not checked: " + ", ".join(g["from_question"]))
     if g["unverified"] or g["from_question"]:
         print()
+    elif g["checked"] or g.get("skipped"):
+        print(f"All {g['checked']} figures checked were found in the tool results; {g.get('skipped', 0)} not checked "
+              "(years, small whole numbers, units).\n")
     if sources and answer.tool_calls:
         print("Sources (tool calls):")
         for c in answer.tool_calls:

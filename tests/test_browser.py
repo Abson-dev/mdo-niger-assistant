@@ -141,6 +141,8 @@ def test_unchecked_figures_are_flagged(page):
     assert "555,555" in turn.locator(".grounding.question").text_content()
     plain = ask(page, "plain")
     assert plain.locator(".grounding.warn, .grounding.question").count() == 0
+    # The figures that were not checked are counted in the message, not hidden behind "all found".
+    assert "1 not checked" in plain.locator(".grounding.ok").text_content()
 
 
 def test_answer_text_is_rendered_safely(page):
