@@ -28,6 +28,9 @@ class Answer:
     caveats: list[str] = field(default_factory=list)
     # Which figures of the answer were found in the tool results of the question (grounding.check).
     grounding: dict = field(default_factory=grounding.empty)
+    # Of input_tokens (which counts every input token), those read from or written to the prompt cache: the evals price them apart.
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
 
 
 class MdoAgent:
@@ -57,9 +60,11 @@ class MdoAgent:
             fallbacks="default",
             max_iterations=self.max_iterations,
         )
-        last, n_in, n_out, timed_out = None, 0, 0, False
+        last, n_in, n_out, n_read, n_write, timed_out = None, 0, 0, 0, 0, False
         for message in runner:
             last = message
+            n_read += message.usage.cache_read_input_tokens or 0
+            n_write += message.usage.cache_creation_input_tokens or 0
             n_in += message.usage.input_tokens + (message.usage.cache_read_input_tokens or 0) + (message.usage.cache_creation_input_tokens or 0)
             n_out += message.usage.output_tokens
             if time.monotonic() > deadline:
@@ -87,7 +92,7 @@ class MdoAgent:
         # Keep only the question and the final answer in the history (append-only).
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text or "(no text)"}]
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(tools.RESULTS, tools.LIMITS, tools.regions())
-        return Answer(text, list(tools.TRACE), n_in, n_out, refused, published, list(tools.CAVEATS), checked)
+        return Answer(text, list(tools.TRACE), n_in, n_out, refused, published, list(tools.CAVEATS), checked, n_read, n_write)
 
     def reset(self) -> None:
         self.history.clear()

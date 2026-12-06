@@ -149,8 +149,8 @@ pip install -r requirements-dev.txt
 ruff check .
 python -m pytest                                        # invented system: no data, no API key
 MDO_TEST_REAL_DATA=1 python -m pytest tests/test_real_data.py   # the real tables against the project (your computer only)
-python evals/run_evals.py --dry-run                     # the eval questions and their expected values
-python evals/run_evals.py                               # asks the model each question and grades the answers
+python evals/run_evals.py --dry-run                     # the whole evaluation with a scripted model: no key, no cost
+python evals/run_evals.py                               # asks the real model each question and grades the answers (paid)
 ```
 
 | Layer | What it checks | Model? |
@@ -163,9 +163,16 @@ python evals/run_evals.py                               # asks the model each qu
 | `tests/test_web.py` | Streaming, password, sessions, limits, startup rule | Scripted |
 | `tests/test_browser.py` | The client in real Chrome or Edge under the production security policy: every chart type, injected HTML, CSV, history, phone width | Scripted |
 | `tests/test_real_data.py` | Every national series against the project's own table | No |
-| `evals/run_evals.py` | 24 questions: the right number, the expected cautions and refusals, the right tools | **Live** |
+| `tests/test_evals.py` | The evaluation itself: questions, expected values computed apart from the agent, grading of ranges and masked values, the report, and the dry run end to end | Scripted |
+| `evals/run_evals.py` | 44 reference questions and 11 attacks (3 over two turns): the right figures, ranges for masked totals, refusals and cautions, the right tools | **Live** |
 
-Only the evals say how good the model's answers are. A full run makes paid API calls, once per question plus its tool rounds. Run them after any change to [the instructions](mdo_agent/system_prompt.md) or the tools.
+Only the evals say how good the model's answers are. See [evals/README.md](evals/README.md) for the thresholds (proposed, to be confirmed by the owner before the first run), how the expected values are computed, and how to run it:
+
+- **Dry run** (`--dry-run`): a scripted model on demo data, through the real agent loop and tools. No key, no cost; CI runs it. It tests the pipeline, not a model.
+- **Demo data with the real model** (default): needs `ANTHROPIC_API_KEY`. One run asks 52 questions and 3 two-turn cases, each with a few tool rounds: run `--only` on a few questions first to know the cost, after filling the prices in [`evals/prices.json`](evals/prices.json) (left empty; tokens are always counted).
+- **Real data** (`--data real`): on the owner's computer only, under the agreement, with the project folder available.
+
+Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: results count only once versioned.** On real data the report holds aggregate scores only. Run the evals after any change to [the instructions](mdo_agent/system_prompt.md) or the tools. The [agent card](docs/agent-card.md) states the intended use, limits and evaluation status.
 
 ## Repository
 
@@ -187,8 +194,9 @@ Only the evals say how good the model's answers are. A full run makes paid API c
 ├── web/                   FastAPI server and browser client (Vega served locally)
 ├── skill/                 the same tools as a skill for any assistant
 ├── demo/                  the invented system behind the demo and the tests
-├── docs/                  screenshots and the script that makes them
-├── tests/, evals/         offline tests; live evals
+├── docs/                  agent card, screenshots and the script that makes them
+├── tests/                 offline tests
+├── evals/                 the B.7 evaluation: questions, expected values, thresholds, runner, reports
 └── data/, demo_data/      generated, not versioned
 ```
 
