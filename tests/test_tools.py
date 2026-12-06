@@ -164,7 +164,8 @@ def test_maternal_deaths_never_give_a_ratio(rows):
     t, out = rows(tools.get_maternal_deaths, years="2015-2016")
     assert "live_births" not in t.columns and pd.isna(t.deaths_investigated.iloc[0]) and t.deaths_investigated.iloc[1] >= 0
     assert "Notified deaths" in out
-    assert not (tools.DATA / "maternal_deaths.csv").read_text(encoding="utf-8").startswith("year,week,region,district,live_births")
+    for by in ("year", "week"):
+        assert "live_births" not in (tools.DATA / f"maternal_deaths_{by}.csv").read_text(encoding="utf-8").splitlines()[0]
 
 
 def test_malaria_testing(rows):

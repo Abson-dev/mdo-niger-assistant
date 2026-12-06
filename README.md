@@ -1,6 +1,6 @@
 # MDO Niger assistant
 
-Ask, in plain English or French, what Niger's weekly notifiable disease surveillance shows. Every answer comes with its table, a chart or map when it helps, a CSV download, the cautions that apply, and the tool calls behind it.
+Ask, in plain English or French, what Niger's weekly notifiable disease surveillance shows. Every answer comes with its table, a chart or map when it helps, a CSV download, the cautions that apply, a check of its figures against the tool results, and the tool calls behind it.
 
 > *How does confirmed malaria in 2024 compare with 2023, up to the same week?*
 >
@@ -57,9 +57,11 @@ The model chooses which tools to call and which columns and chart type to show. 
 
 | Rule | How it is enforced |
 |---|---|
-| **Numbers come from tools** | The instructions forbid estimating, and each answer lists its tool calls. |
+| **Numbers come from tools** | The instructions forbid estimating, and each answer lists its tool calls. The server then looks for every figure of the answer in the tool results of the question, at the precision written, and shows under the answer, in the web app and in `ask.py`, those it cannot find. The question is not a source: a figure found only there is shown as "from the question, not checked". This is a warning, not a proof ([`grounding.py`](mdo_agent/grounding.py)). |
 | **2024 is never compared with a full year by accident** | `compare_years` cuts both years to the same week, `through_week` does it for a trend, and the server refuses a line over years that ends on a partial year. |
-| **Cautions cannot be dropped** | Each tool attaches its own: the malaria definition change, districts before 2017, missing years. The server shows them under the table, whatever the model writes. |
+| **Cautions cannot be dropped** | Each tool attaches its own: the malaria definition change, districts before 2017, missing years. The server shows the cautions of every table behind the answer under it, once each, whatever the model writes and even if it publishes nothing; `ask.py` prints them too. |
+| **Small death counts are masked** | Deaths from 1 to 4 in a district and a week, maternal deaths included, are replaced in the build by an empty value marked "fewer than 5", so they never reach `data/` or the model. Cases stay visible, and regional and national totals do not change. **The rule is provisional**, pending the data owners' decision; its threshold is in [`limits.json`](limits.json). |
+| **Only listed columns** | Each table may hold only the columns listed in [`mdo_agent/columns.py`](mdo_agent/columns.py). The build refuses a table with any other column, before writing anything, and the tools refuse to read one. |
 | **Missing is not zero** | A district report not received has empty cases, and weekly tables count the reports not received. A year with no data returns "no data", not 0. |
 | **One denominator** | Every rate uses total district population from the measles sheet, as in the project's models. |
 | **No unsupported ratio** | Expected live births are dropped in the build, so no maternal mortality ratio can be computed from unchecked figures. |
@@ -67,7 +69,7 @@ The model chooses which tools to call and which columns and chart type to show. 
 | **Each question is bounded** | 12 tool rounds, 180 seconds and 500 rows, in [`limits.json`](limits.json). |
 | **Access is controlled** | The app listens on this computer only by default and refuses to start on a reachable host without a password. |
 
-**The sources hold no patient records, but sub-national counts are sent to the Anthropic API when a question needs them. Agree this use with the data owners before using the assistant on the real data or sharing it.** Chat history stays in the user's browser and can quote those values.
+**The sources hold no patient records, but sub-national counts (all but deaths from 1 to 4 in a district and a week) are sent to the Anthropic API when a question needs them. Agree this use with the data owners before using the assistant on the real data or sharing it.** Chat history stays in the user's browser and can quote those values.
 
 ## Three ways to use it
 
@@ -98,7 +100,7 @@ Anyone can also run the tools directly with `python mdo_cli.py`, with no API key
 
 ![A region map on invented data](docs/screenshots/region-map.png)
 
-**It cannot:** forecast coming weeks, explain why a series moved, go below the health district, separate ages or sexes, or say anything after 2024 week 43. Notified cases are not true incidence. It says so rather than guess.
+**It cannot:** forecast coming weeks, explain why a series moved, go below the health district, separate ages or sexes, give a district's deaths in a week when there were 1 to 4, or say anything after 2024 week 43. Notified cases are not true incidence. It says so rather than guess.
 
 ## Use it on the real data
 
@@ -115,7 +117,7 @@ This needs the project's outputs and the data owners' agreement.
    ```
 3. **Agreement record.** Real tables are built and read only while the data-sharing agreement is recorded on this computer, complete and in force. Copy `agreement.local.example.json` to `agreement.local.json` (ignored by Git) and fill it in: the agreement's reference, the data owner, dates, scope, authorised roles, and the SHA-256 of the signed document (`certutil -hashfile signed.pdf SHA256` on Windows), optionally with `signed_copy_path` so the copy is checked too. The build, the tools and the web app refuse real tables without it. When the agreement ends, delete the real tables with `python build_agent_data.py --purge`, and clear the browser's chat history.
 4. **Project.** Keep [msf-mdo-niger](https://github.com/Abson-dev/msf-mdo-niger) next to this folder as `MDO - Niger`, or set `MDO_NIGER_PROJECT` to its path. Run its pipeline (`rebuild_data.bat`) and, for the model tables, `analysis/run_models.R`.
-5. **Tables** (a few seconds; rerun after any change in the project):
+5. **Tables** (a few seconds; rerun after any change in the project, in `limits.json` or in this repository's build: the tools refuse tables built under another small-count rule):
    ```bash
    python build_agent_data.py
    ```
@@ -153,6 +155,8 @@ python evals/run_evals.py                               # asks the model each qu
 | Layer | What it checks | Model? |
 |---|---|---|
 | `tests/test_build.py` | What the build keeps and drops, reports not received, no data can be committed | No |
+| `tests/test_small_counts.py` | Deaths from 1 to 4 by district and week never leave the build, totals unchanged, allowed columns enforced by the build and the tools | No |
+| `tests/test_grounding_and_cautions.py` | The check of the answer's figures (the question is not a source), and the cautions of every tool result reaching the reader, in the web app and `ask.py` | Scripted |
 | `tests/test_tools.py` | Every tool against values recomputed from the tables, including its cautions and error messages | No |
 | `tests/test_publish_and_loop.py` | Chart checks and the agent loop with [scripted replies](tests/scripted_model.py), and the real SDK against a fake API | Scripted |
 | `tests/test_web.py` | Streaming, password, sessions, limits, startup rule | Scripted |
@@ -168,13 +172,15 @@ Only the evals say how good the model's answers are. A full run makes paid API c
 ├── build_agent_data.py    project outputs -> aggregate tables (the only step that reads the project)
 ├── ask.py                 command line: questions to the model
 ├── mdo_cli.py             command line: the tools, no API key
-├── limits.json            limits per question and for the web app
+├── limits.json            limits per question and for the web app, and the small-count threshold
 ├── run_web.bat            starts the web app on this computer
 ├── mdo_agent/
 │   ├── catalog.py         disease names, cautions, model tables
+│   ├── columns.py         the columns each table may hold
 │   ├── data_notes.csv     the documented rules and limits of the data
 │   ├── tools.py           the read-only tools
 │   ├── results.py         checks what is published
+│   ├── grounding.py       checks the answer's figures against the tool results
 │   ├── system_prompt.md   the instructions: how to read the data, answer style
 │   └── agent.py           tool loop, history, token counts
 ├── web/                   FastAPI server and browser client (Vega served locally)

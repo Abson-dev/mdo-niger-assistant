@@ -3,7 +3,8 @@
     python ask.py "Which regions had the highest meningitis incidence in 2022?"
     python ask.py            # interactive: type questions, 'reset' to start over, 'quit' to leave
 
-Options: --sources prints the tool calls behind each answer.
+Each answer is followed by the cautions of every table behind it, and by the figures that were not found in the tool
+results of the question. Options: --sources prints the tool calls behind each answer.
 Needs an Anthropic API key (ANTHROPIC_API_KEY) or a profile from `ant auth login`.
 """
 from __future__ import annotations
@@ -22,6 +23,18 @@ from mdo_agent.agent import MODEL, MdoAgent  # noqa: E402
 
 def show(answer, sources: bool) -> None:
     print("\n" + answer.text + "\n")
+    if answer.caveats:
+        print("Cautions:")
+        for c in answer.caveats:
+            print(f"  - {c}")
+        print()
+    g = answer.grounding
+    if g["unverified"]:
+        print("Not found in the tool results of this question, check before use: " + ", ".join(g["unverified"]))
+    if g["from_question"]:
+        print("From the question, not checked: " + ", ".join(g["from_question"]))
+    if g["unverified"] or g["from_question"]:
+        print()
     if sources and answer.tool_calls:
         print("Sources (tool calls):")
         for c in answer.tool_calls:

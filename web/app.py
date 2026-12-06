@@ -166,8 +166,8 @@ def create_app(password: str = "", agent_factory: Callable = default_agent_facto
                 agent = agent_factory()
                 agent.history = clean_history(body.history)
                 a = agent.ask(question, on_event=events.put)
-                events.put({"type": "answer", "text": a.text, "published": a.published, "tool_calls": a.tool_calls,
-                            "input_tokens": a.input_tokens, "output_tokens": a.output_tokens, "refused": a.refused})
+                events.put({"type": "answer", "text": a.text, "published": a.published, "tool_calls": a.tool_calls, "caveats": a.caveats,
+                            "grounding": a.grounding, "input_tokens": a.input_tokens, "output_tokens": a.output_tokens, "refused": a.refused})
             except Exception as e:  # shown to the user, without internals
                 events.put({"type": "error", "message": friendly_error(e)})
             finally:
@@ -195,7 +195,7 @@ def friendly_error(e: Exception) -> str:
     if name in ("APIConnectionError", "APITimeoutError"):
         return "Could not reach the Anthropic API. Check the connection and try again."
     if isinstance(e, FileNotFoundError):
-        return "The agent's tables are not built: run python build_agent_data.py."
+        return "The agent's tables are not built, or were built by an older version: run python build_agent_data.py."
     return f"The question failed ({name}). Try again or narrow it."
 
 

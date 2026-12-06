@@ -9,7 +9,7 @@ from pathlib import Path
 
 import anthropic
 
-from . import results, tools
+from . import grounding, results, tools
 
 MODEL = os.environ.get("MDO_AGENT_MODEL", "claude-opus-5-5")
 EFFORT = os.environ.get("MDO_AGENT_EFFORT", "high")
@@ -24,6 +24,10 @@ class Answer:
     output_tokens: int = 0
     refused: bool = False
     published: dict | None = None
+    # The cautions of every tool result of the question, once each: shown whatever the model writes or publishes.
+    caveats: list[str] = field(default_factory=list)
+    # Which figures of the answer were found in the tool results of the question (grounding.check).
+    grounding: dict = field(default_factory=grounding.empty)
 
 
 class MdoAgent:
@@ -75,10 +79,15 @@ class MdoAgent:
             elif timed_out or last.stop_reason == "tool_use":
                 # A question that uses up its time or its tool rounds says so rather than end on nothing.
                 text = (text + "\n\n[Stopped at the limit for one question: narrow it and ask again.]").strip()
+        # Every figure must come from this question's tool results or the fixed texts the server gives the model.
+        # Neither the question nor the earlier turns (sent back by the browser) count as sources.
+        checked = grounding.empty()
+        if text and not refused:
+            checked = grounding.check(text, list(tools.OUTPUTS) + [SYSTEM] + [t.description or "" for t in tools.TOOLS], question)
         # Keep only the question and the final answer in the history (append-only).
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text or "(no text)"}]
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(tools.RESULTS, tools.LIMITS, tools.regions())
-        return Answer(text, list(tools.TRACE), n_in, n_out, refused, published)
+        return Answer(text, list(tools.TRACE), n_in, n_out, refused, published, list(tools.CAVEATS), checked)
 
     def reset(self) -> None:
         self.history.clear()

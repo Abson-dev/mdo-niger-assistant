@@ -47,7 +47,8 @@ def test_reports_not_received_add_up(built):
 
 def test_expected_live_births_are_dropped(built):
     root, _ = built
-    assert "live_births" not in pd.read_csv(root / "out" / "maternal_deaths.csv").columns
+    for by in ("year", "week"):
+        assert "live_births" not in pd.read_csv(root / "out" / f"maternal_deaths_{by}.csv").columns
 
 
 def test_missing_project_files_are_reported():
