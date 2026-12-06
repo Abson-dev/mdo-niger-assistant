@@ -33,7 +33,7 @@ class Answer:
     caveats: list[str] = field(default_factory=list)
     # Which figures of the answer were found in the tool results of the question (grounding.check).
     grounding: dict = field(default_factory=grounding.empty)
-    # Of input_tokens (which counts every input token), those read from or written to the prompt cache.
+    # Of input_tokens (which counts every input token), those read from or written to the prompt cache: the evals price them apart.
     cache_read_tokens: int = 0
     cache_creation_tokens: int = 0
 
