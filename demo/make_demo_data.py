@@ -133,7 +133,9 @@ def make_project(root: Path) -> None:
     (proc / "regions.geojson").write_text(json.dumps(geometry()), encoding="utf-8")
 
     # Model tables: invented figures in the shape of three of them; the others are absent, as after a build without the models.
-    pd.DataFrame([("Meningitis", 2018, 1.1, 0.9, 1.3, 1.2, 1.0, 1.4), ("Meningitis", 2024, 1.4, 1.1, 1.8, 1.5, 1.2, 1.9), ("Measles", 2024, 0.8, 0.6, 1.0, 0.8, 0.6, 1.1)],
+    # Disease names in English, as the project's R scripts write them (DISEASE_EN in analysis/R/00_setup.R).
+    pd.DataFrame([("Meningitis", 2018, 1.1, 0.9, 1.3, 1.2, 1.0, 1.4), ("Meningitis", 2024, 1.4, 1.1, 1.8, 1.5, 1.2, 1.9), ("Measles", 2024, 0.8, 0.6, 1.0, 0.8, 0.6, 1.1),
+                  ("Malaria (confirmed)", 2018, 1.2, 1.1, 1.3, 1.2, 1.1, 1.3), ("Malaria (confirmed)", 2024, 2.1, 1.8, 2.5, 2.2, 1.9, 2.6)],
                  columns=["disease", "year", "irr", "lo", "hi", "irr_ppml", "lo_ppml", "hi_ppml"]).to_csv(models / "t03_year_irr_long.csv", index=False)
     pd.DataFrame([("Agadez", "12.0% (9.0%–15.0%)", "0.5% (0.1%–1.0%)", "–", "–")], columns=["Region", "Meningitis", "Measles", "Cholera", "Diphtheria"]).to_csv(models / "t15_cfr_by_region.csv", index=False)
     # Its deaths and crude case fatality must not be copied by the build (a national total of deaths).

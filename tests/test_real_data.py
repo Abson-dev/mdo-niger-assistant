@@ -36,8 +36,9 @@ def test_known_shape_of_the_series():
 
 
 def test_every_eval_question_has_its_expected_value():
-    from run_evals import expected
+    """The expected answers are computed from the project's files: here, on the owner's computer, and never committed."""
+    from compute import compute
 
     q = pd.read_csv(Path(tools.AGENT_DIR) / "evals" / "questions.csv", dtype=str, keep_default_na=False)
-    for row in q.itertuples():
-        expected(row)
+    expected, _ = compute(PROJECT, list(q.id), dict(zip(q.id, q.kind, strict=True)))
+    assert set(expected) == set(q.id)
