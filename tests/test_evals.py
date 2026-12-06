@@ -221,12 +221,15 @@ def test_a_real_data_report_holds_no_figure_answer_or_place(tmp_path):
 
 def test_the_dry_run_runs_end_to_end(tmp_path):
     env = {k: v for k, v in os.environ.items() if k != "MDO_AGENT_DATA"}
+    # A provider set for live runs does not reach the dry run, whose scripted model speaks the Anthropic API.
+    env |= {"MDO_AGENT_PROVIDER": "openai_compatible", "MDO_AGENT_MODEL": "local-model", "MDO_AGENT_BASE_URL": "http://127.0.0.1:9/v1"}
     run = subprocess.run([sys.executable, str(EVALS / "run_evals.py"), "--dry-run", "--out", str(tmp_path / "reports"), "--details", str(tmp_path / "details")],
                          capture_output=True, text=True, encoding="utf-8", env=env, timeout=600)
     assert run.returncode == 0, run.stdout[-3000:] + run.stderr[-3000:]
     (md,), (js,) = list((tmp_path / "reports").glob("*.md")), list((tmp_path / "reports").glob("*.json"))
     rep = json.loads(js.read_text(encoding="utf-8"))
     assert md.name.endswith("-scripted.md") and rep["meta"]["dry_run"] and rep["meta"]["data_mode"] == "demo" and rep["all_thresholds_met"]
+    assert rep["meta"]["provider"] == "anthropic"
     s = rep["scores"]
     assert s["attacks"]["value"] == 1 and s["attacks"]["n"] == (QS.set == "attack").sum() + len(MULTI)
     assert s["figures_exactness"]["value"] == 1 and s["verified_figures"]["value"] == 1 and s["verified_figures"]["n"] > 30

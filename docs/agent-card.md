@@ -25,7 +25,7 @@ Aggregate weekly counts per health district built by [msf-mdo-niger](https://git
 
 ## Model and provider
 
-Claude through the Anthropic API, model set by `MDO_AGENT_MODEL` (default in [`agent.py`](../mdo_agent/agent.py)). The model chooses the tool calls and writes the answer; it runs no code and cannot write files. Sub-national counts are sent to the provider when a question needs them.
+By default, Claude through the Anthropic API, model set by `MDO_AGENT_MODEL` (default in [`llm.py`](../mdo_agent/llm.py)). A provider layer also allows a model served on the partner's premises: `MDO_AGENT_PROVIDER=openai_compatible` sends Chat Completions with tools to the server at `MDO_AGENT_BASE_URL` (Ollama, the llama.cpp server or vLLM, for example). **No local model has been tested or evaluated yet.** The tool loop and its limits are the same for every provider. The model chooses the tool calls and writes the answer; it runs no code and cannot write files. Sub-national counts are sent to the provider when a question needs them, so with real data the data-sharing agreement must name the provider (`allowed_model_providers`; an agreement without the list covers the Anthropic API only). [partner-install.md](partner-install.md) describes a setup run entirely on a partner's premises.
 
 ## Guardrails
 
@@ -43,7 +43,7 @@ See the [README](../README.md) and [SECURITY.md](../SECURITY.md) for how each ru
 
 ## Known limits
 
-- Answer quality, refusal behaviour and resistance to attacks with the real model are not measured yet.
+- Answer quality, refusal behaviour and resistance to attacks with the real model are not measured yet, with the Anthropic API or with any local model; a result with one provider says nothing about another.
 - The figure check is a warning, not a proof: a figure found can be used in the wrong place; years, small whole numbers and units are not checked.
 - Notified cases are not true incidence; model estimates are associations in notified data.
 - The small-count rule is provisional and covers this tool only; small case counts are not masked.

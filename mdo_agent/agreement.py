@@ -7,6 +7,11 @@ MDO_AGREEMENT. It names the signed document by its SHA-256, so anyone holding th
 check which agreement covers the data. Synthetic or demo tables never need an agreement.
 
 When the agreement ends, the real tables must go: `python build_agent_data.py --purge` deletes them.
+
+The agreement also names the model providers that may receive the data (allowed_model_providers): "anthropic" for the
+Anthropic API, "local" for a model served on the premises (a base URL whose host is this computer, or a host listed in
+local_model_hosts). An agreement without the list covers the Anthropic API only, as every agreement did before the
+list existed. Real data are refused with any other provider.
 """
 from __future__ import annotations
 
@@ -17,6 +22,7 @@ import os
 import re
 import shutil
 from pathlib import Path
+from urllib.parse import urlparse
 
 REPO = Path(__file__).resolve().parents[1]
 ENV = "MDO_AGREEMENT"
@@ -77,6 +83,38 @@ def check_agreement(path: Path | None = None, today: dt.date | None = None) -> d
     if str(a.get("exclusions", "")).strip():
         raise refuse("exclusions are not supported yet: the tables could hold excluded data")
     return a
+
+
+LOOPBACK = {"localhost", "127.0.0.1", "::1"}
+ANTHROPIC_HOSTS = {"api.anthropic.com"}
+
+
+def check_provider(a: dict, provider: str, base_url: str = "") -> None:
+    """Refuse a model provider the agreement does not allow: AgreementError with the reason."""
+    allowed = a.get("allowed_model_providers", ["anthropic"])
+    if not isinstance(allowed, list):
+        raise AgreementError("Refused: allowed_model_providers must be a list, e.g. [\"anthropic\"] or [\"local\"].")
+    host = (urlparse(base_url).hostname or "").lower() if base_url else ""
+    local_hosts = LOOPBACK | {str(h).lower() for h in a.get("local_model_hosts", [])}
+    if provider == "anthropic":
+        if "anthropic" not in allowed:
+            raise AgreementError("Refused: the data-sharing agreement does not allow sending data to the Anthropic API "
+                                 "(allowed_model_providers).")
+        if host and host not in ANTHROPIC_HOSTS:
+            raise AgreementError(f"Refused: MDO_AGENT_BASE_URL sends the Anthropic requests to {host}, which the agreement does not name.")
+        return
+    if host in local_hosts or host.endswith(".localhost"):
+        if "local" not in allowed:
+            raise AgreementError("Refused: the data-sharing agreement does not allow a local model (add \"local\" to allowed_model_providers).")
+        return
+    raise AgreementError(f"Refused: the model server {host or base_url or '(none)'} is neither this computer nor a host listed in "
+                         "local_model_hosts, and the agreement allows no other provider.")
+
+
+def require_provider(data: Path, provider: str, base_url: str = "") -> None:
+    """Stop unless the tables in data are synthetic, or the agreement is valid and allows this provider."""
+    if not is_synthetic(data):
+        check_provider(check_agreement(), provider, base_url)
 
 
 def require(data: Path) -> None:

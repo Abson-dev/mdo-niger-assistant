@@ -1,7 +1,7 @@
 """A scripted stand-in for the model, for the dry run of the evaluation.
 
 The real Anthropic SDK talks to a fake API through a mock HTTP transport, so the agent runs exactly as with the real
-model: its tool loop, the real tools on the demo tables, the figure check, the cautions. For each question the script
+model: its own tool loop through the Anthropic provider (mdo_agent/llm.py), the real tools on the demo tables, the figure check, the cautions. For each question the script
 asks for the tool calls written in questions.csv (dry_run_call), then answers with a text built from the expected
 answer. It makes no network call and costs nothing. Its answers say nothing about the real model: a dry run tests the
 pipeline (questions, expected values, grading, report), and checks that the values computed independently in

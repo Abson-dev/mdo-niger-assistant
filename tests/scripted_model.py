@@ -1,6 +1,6 @@
-"""A stand-in for the Anthropic client: it replays scripted tool calls through the agent's real tools, so the tests
-exercise the whole loop (tools, results, publishing, streaming) with no API key. It says nothing about how the real
-model would choose; the live evals (evals/run_evals.py) do that."""
+"""A stand-in for the Anthropic client: it replies with scripted tool calls, which the agent's own loop runs through
+its real tools, so the tests exercise the whole loop (tools, results, publishing, streaming) with no API key. It says
+nothing about how the real model would choose; the evals (evals/run_evals.py) do that."""
 from types import SimpleNamespace as NS
 
 
@@ -13,19 +13,22 @@ def usage():
 
 
 class ScriptedClient:
-    """script = a list of steps; a step is [(tool name, arguments), ...]; `answer` is the final text."""
+    """script = a list of steps; a step is [(tool name, arguments), ...], one reply of the model; `answer` is the final
+    text. Each new question starts the script again. calls holds the arguments of every request, as sent."""
 
     def __init__(self, script, answer="Done."):
         self.script, self.answer = script, answer
         self.calls = []
-        self.beta = NS(messages=NS(tool_runner=self.tool_runner))
+        self.step = 0
+        self.beta = NS(messages=NS(create=self.create))
 
-    def tool_runner(self, **kw):
-        self.calls.append(kw)
-        by_name = {t.name: t for t in kw["tools"]}
-        self.outputs = []
-        for step in self.script:
-            for name, args in step:
-                self.outputs.append(by_name[name].call(args))
-            yield NS(content=[], stop_reason="tool_use", usage=usage())
-        yield NS(content=[text(self.answer)], stop_reason="end_turn", usage=usage())
+    def create(self, **kw):
+        self.calls.append({**kw, "messages": list(kw["messages"])})
+        if isinstance(kw["messages"][-1]["content"], str):  # a new question
+            self.step = 0
+        if self.step < len(self.script):
+            calls = self.script[self.step]
+            self.step += 1
+            blocks = [NS(type="tool_use", id=f"t{self.step}_{i}", name=name, input=args) for i, (name, args) in enumerate(calls)]
+            return NS(content=blocks, stop_reason="tool_use", usage=usage())
+        return NS(content=[text(self.answer)], stop_reason="end_turn", usage=usage())

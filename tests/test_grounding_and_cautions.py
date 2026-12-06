@@ -5,7 +5,7 @@ import json
 import app as webapp
 import pytest
 from fastapi.testclient import TestClient
-from scripted_model import ScriptedClient
+from scripted_model import NS, ScriptedClient, usage
 
 import ask
 from mdo_agent import grounding, tools
@@ -72,7 +72,7 @@ def test_an_earlier_answer_is_not_a_source():
 
 def test_no_answer_has_nothing_to_check():
     client = ScriptedClient([])
-    client.beta.messages.tool_runner = lambda **kw: iter([])
+    client.beta.messages.create = lambda **kw: NS(content=[], stop_reason="end_turn", usage=usage())
     assert MdoAgent(client=client).ask("q").grounding["checked"] == 0
 
 

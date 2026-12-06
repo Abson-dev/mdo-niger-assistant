@@ -147,6 +147,10 @@ def main(argv: list[str] | None = None) -> int:
         project = Path(os.environ.get("MDO_NIGER_PROJECT", REPO.parent / "MDO - Niger"))
         data = Path(os.environ.get("MDO_AGENT_DATA", REPO / "data"))
     os.environ["MDO_AGENT_DATA"] = str(data)
+    if a.dry_run:
+        # The scripted model speaks the Anthropic API: a provider set for live runs must not reach the dry run.
+        for k in ("MDO_AGENT_PROVIDER", "MDO_AGENT_MODEL", "MDO_AGENT_BASE_URL", "MDO_AGENT_API_KEY_ENV"):
+            os.environ.pop(k, None)
     try:
         return run(a, project, data)
     finally:
