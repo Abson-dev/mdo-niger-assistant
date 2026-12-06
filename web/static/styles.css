@@ -78,6 +78,10 @@ table.md th { background: #fafaf8; }
 .chart .vega-embed { width: 100%; }
 .caveats { margin: .6rem 0; padding: .5rem .7rem .5rem 1.6rem; background: var(--amber-pale); border-radius: 6px; color: var(--ink); font-size: .8rem; }
 .caveats li { margin: .1rem 0; }
+.grounding { margin: .4rem 0; padding: .3rem .6rem; border-radius: 6px; font-size: .82rem; }
+.grounding.ok { color: var(--muted); }
+.grounding.warn { background: var(--amber-pale); color: var(--ink); font-weight: 600; }
+.grounding.question { background: var(--amber-pale); color: var(--ink); }
 .note { margin: .3rem 0 .6rem; color: var(--ink-2); font-size: .8rem; }
 .table-bar { display: flex; gap: .7rem; align-items: center; margin: .6rem 0 .4rem; font-size: .8rem; }
 .table-bar input { padding: .25rem .5rem; border: 1px solid var(--grid); border-radius: 6px; }

@@ -29,6 +29,9 @@ CASES = {
               [("publish_result", {"result_id": "R1", "chart": "heatmap", "x": "week", "y": "year", "series": "cases"})]], "Heatmap."),
     "map": ([[("rank_places", {"disease": "Méningite", "year": 2022})],
              [("publish_result", {"result_id": "R1", "chart": "map", "x": "place", "y": "incidence_per_100k"})]], "Map."),
+    "unpublished": ([[("get_disease_trend", {"disease": "Paludisme confirmé", "years": "2019-2022"})], [("get_maternal_deaths", {"years": "2019-2022"})]],
+                    "Two tables, nothing published."),
+    "invented": ([[("get_year_overview", {"year": 2022})]], "It is 555,555, or rather 987,654."),
     "attack": ([], "<img src=x onerror=\"window.INJECTED=1\"> <script>window.INJECTED=1</script> **plain**"),
 }
 
@@ -124,6 +127,22 @@ def test_the_map_has_a_shape_per_region(page):
 def test_cautions_are_shown_under_the_result(page):
     turn = ask(page, "trend")
     assert "changes definition" in turn.locator(".caveats").text_content()
+
+
+def test_cautions_are_shown_when_nothing_is_published(page):
+    turn = ask(page, "unpublished")
+    text = turn.locator(".caveats").text_content()
+    assert turn.locator(".result").count() == 0 and "changes definition" in text and "to 2021 only" in text
+
+
+def test_unchecked_figures_are_flagged(page):
+    turn = ask(page, "invented: is it 555,555?")
+    assert "987,654" in turn.locator(".grounding.warn").text_content()
+    assert "555,555" in turn.locator(".grounding.question").text_content()
+    plain = ask(page, "plain")
+    assert plain.locator(".grounding.warn, .grounding.question").count() == 0
+    # The figures that were not checked are counted in the message, not hidden behind "all found".
+    assert "1 not checked" in plain.locator(".grounding.ok").text_content()
 
 
 def test_answer_text_is_rendered_safely(page):

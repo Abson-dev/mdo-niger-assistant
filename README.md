@@ -1,6 +1,6 @@
 # MDO Niger assistant
 
-Ask, in plain English or French, what Niger's weekly notifiable disease surveillance shows. Every answer comes with its table, a chart or map when it helps, a CSV download, the cautions that apply, and the tool calls behind it.
+Ask, in plain English or French, what Niger's weekly notifiable disease surveillance shows. Every answer comes with its table, a chart or map when it helps, a CSV download, the cautions that apply, a check of its figures against the tool results, and the tool calls behind it.
 
 > *How does confirmed malaria in 2024 compare with 2023, up to the same week?*
 >
@@ -48,7 +48,7 @@ Everything from the invented system is labelled synthetic, in the tools and in t
 flowchart LR
   A["msf-mdo-niger outputs:<br/>tables and model estimates"] -->|"build_agent_data.py<br/>runs locally"| B["data/<br/>aggregate tables"]
   B --> C["19 read-only tools"]
-  C <--> D["Claude"]
+  C <--> D["Claude<br/>(or a local model)"]
   C -->|"publish_result:<br/>checked by the server"| E["Chart or map, table, CSV,<br/>cautions, sources"]
   D --> E
 ```
@@ -57,9 +57,12 @@ The model chooses which tools to call and which columns and chart type to show. 
 
 | Rule | How it is enforced |
 |---|---|
-| **Numbers come from tools** | The instructions forbid estimating, and each answer lists its tool calls. |
+| **Numbers come from tools** | The instructions forbid estimating, and each answer lists its tool calls. The server then looks for every figure of the answer in the tool results of the question, at the precision written, and shows under the answer, in the web app and in `ask.py`, those it cannot find. Only those tool results count: the question, earlier turns and the instructions are not sources, and a figure found only in the question is shown as "from the question, not checked". Years, whole numbers from 0 to 12 (unless followed by % or a count such as deaths or cases) and the unit of a rate are not checked, and the message says how many were left out. This is a warning, not a proof ([`grounding.py`](mdo_agent/grounding.py)). |
 | **2024 is never compared with a full year by accident** | `compare_years` cuts both years to the same week, `through_week` does it for a trend, and the server refuses a line over years that ends on a partial year. |
-| **Cautions cannot be dropped** | Each tool attaches its own: the malaria definition change, districts before 2017, missing years. The server shows them under the table, whatever the model writes. |
+| **Cautions cannot be dropped** | Each tool attaches its own: the malaria definition change, districts before 2017, missing years. The server shows the cautions of every table behind the answer under it, once each, whatever the model writes and even if it publishes nothing; `ask.py` prints them too. |
+| **Small death counts are masked** | Deaths from 1 to 4 in a district and a week, maternal deaths included, are replaced in the build by an empty value marked "fewer than 5", so they never reach `data/` or the model. Cases stay visible. **The rule is provisional**, pending the data owners' decision; its threshold and version are in [`limits.json`](limits.json). |
+| **Totals cannot reveal a masked count** | Every total of deaths (a region or the nation in a week, a year, any period, rankings, case fatality, charts) is summed from the masked district weeks ([`masking.py`](mdo_agent/masking.py)). A total that includes masked weeks is shown as a range, from the visible sum plus 1 per masked week to the visible sum plus 4 per masked week, with the number of masked weeks; it is never given exactly. Rankings on deaths use the lowest possible value and mark uncertain orders, and a chart never draws a range as a value. Tables that would give the same deaths at a coarser level do not keep them (DHIS2 deaths by region, death totals in the validation checks, deaths and crude case fatality of `t14_cfr_models`). |
+| **Only listed columns** | Each table may hold only the columns listed in [`mdo_agent/columns.py`](mdo_agent/columns.py). The build refuses a table with any other column, before writing anything, and the tools refuse to read one. |
 | **Missing is not zero** | A district report not received has empty cases, and weekly tables count the reports not received. A year with no data returns "no data", not 0. |
 | **One denominator** | Every rate uses total district population from the measles sheet, as in the project's models. |
 | **No unsupported ratio** | Expected live births are dropped in the build, so no maternal mortality ratio can be computed from unchecked figures. |
@@ -67,7 +70,7 @@ The model chooses which tools to call and which columns and chart type to show. 
 | **Each question is bounded** | 12 tool rounds, 180 seconds and 500 rows, in [`limits.json`](limits.json). |
 | **Access is controlled** | The app listens on this computer only by default and refuses to start on a reachable host without a password. |
 
-**The sources hold no patient records, but sub-national counts are sent to the Anthropic API when a question needs them. Agree this use with the data owners before using the assistant on the real data or sharing it.** Chat history stays in the user's browser and can quote those values.
+**The sources hold no patient records, but sub-national counts (all but deaths from 1 to 4 in a district and a week) are sent to the Anthropic API (or to the model server configured, see [Model provider](#model-provider)) when a question needs them. Agree this use with the data owners before using the assistant on the real data or sharing it.** Chat history stays in the user's browser and can quote those values.
 
 ## Three ways to use it
 
@@ -98,7 +101,7 @@ Anyone can also run the tools directly with `python mdo_cli.py`, with no API key
 
 ![A region map on invented data](docs/screenshots/region-map.png)
 
-**It cannot:** forecast coming weeks, explain why a series moved, go below the health district, separate ages or sexes, or say anything after 2024 week 43. Notified cases are not true incidence. It says so rather than guess.
+**It cannot:** forecast coming weeks, explain why a series moved, go below the health district, separate ages or sexes, give a district's deaths in a week when there were 1 to 4, or say anything after 2024 week 43. Notified cases are not true incidence. It says so rather than guess.
 
 ## Use it on the real data
 
@@ -113,12 +116,13 @@ This needs the project's outputs and the data owners' agreement.
    ```powershell
    setx ANTHROPIC_API_KEY "sk-ant-..."     # Windows, then open a new terminal
    ```
-3. **Project.** Keep [msf-mdo-niger](https://github.com/Abson-dev/msf-mdo-niger) next to this folder as `MDO - Niger`, or set `MDO_NIGER_PROJECT` to its path. Run its pipeline (`rebuild_data.bat`) and, for the model tables, `analysis/run_models.R`.
-4. **Tables** (a few seconds; rerun after any change in the project):
+3. **Agreement record.** Real tables are built and read only while the data-sharing agreement is recorded on this computer, complete and in force. Copy `agreement.local.example.json` to `agreement.local.json` (ignored by Git) and fill it in: the agreement's reference, the data owner, dates, scope, authorised roles, and the SHA-256 of the signed document (`certutil -hashfile signed.pdf SHA256` on Windows), optionally with `signed_copy_path` so the copy is checked too, and the model providers it allows (`allowed_model_providers`: `"anthropic"`, `"local"`, or both; an agreement without the list covers the Anthropic API only). The build, the tools and the web app refuse real tables without it, and the agent and the web app refuse to start on real tables with a provider it does not allow. When the agreement ends, delete the real tables with `python build_agent_data.py --purge`, and clear the browser's chat history.
+4. **Project.** Keep [msf-mdo-niger](https://github.com/Abson-dev/msf-mdo-niger) next to this folder as `MDO - Niger`, or set `MDO_NIGER_PROJECT` to its path. Run its pipeline (`rebuild_data.bat`) and, for the model tables, `analysis/run_models.R`.
+5. **Tables** (a few seconds; rerun after any change in the project, in `limits.json` or in this repository's build: the tools refuse tables built under another small-count rule or version of it):
    ```bash
    python build_agent_data.py
    ```
-5. **Start**: `run_web.bat`, or `python web/app.py` with `MDO_AGENT_ALLOW_UNLOCKED=true`.
+6. **Start**: `run_web.bat`, or `python web/app.py` with `MDO_AGENT_ALLOW_UNLOCKED=true`.
 
 On a server, always set a password and put HTTPS in front of it: `APP_PASSWORD=... HOST=0.0.0.0 python web/app.py`.
 
@@ -128,14 +132,28 @@ On a server, always set a password and put HTTPS in front of it: `APP_PASSWORD=.
 | `APP_PASSWORD` | none | Password of the web app |
 | `MDO_AGENT_ALLOW_UNLOCKED` | `false` | No password, on this computer only |
 | `HOST`, `PORT` | `127.0.0.1`, `8020` | Where the web app listens |
-| `MDO_AGENT_MODEL` | `claude-opus-5-5` | Model |
-| `MDO_AGENT_EFFORT` | `high` | `low` to `max`; `medium` costs less and is often enough for look-ups |
+| `MDO_AGENT_PROVIDER` | `anthropic` | `anthropic`, or `openai_compatible` for a model server such as a local one ([below](#model-provider)) |
+| `MDO_AGENT_MODEL` | `claude-opus-5-5` | Model; required with `openai_compatible` |
+| `MDO_AGENT_BASE_URL` | none | Address of the model server, e.g. `http://127.0.0.1:11434/v1`; required with `openai_compatible` |
+| `MDO_AGENT_API_KEY_ENV` | `ANTHROPIC_API_KEY` (none with `openai_compatible`) | The name of the variable that holds the provider's key |
+| `MDO_AGENT_TIMEOUT` | `180` (`seconds_per_question`) | Seconds allowed for one request to the model |
+| `MDO_AGENT_EFFORT` | `high` | Anthropic only: `low` to `max`; `medium` costs less and is often enough for look-ups |
 | `MDO_AGENT_DATA` | `data/` | Folder of the tables |
+| `MDO_AGREEMENT` | `agreement.local.json` | The data-sharing agreement record that real tables need |
 | `MDO_NIGER_PROJECT` | `../MDO - Niger` | The project's folder |
 
 The MSF logo is not in this repository. The build copies it from the project when it is there; without it the app runs with no logo.
 
 Each question takes a few tool calls, and the instructions and tool definitions are cached between questions. `ask.py` prints the tokens used; see the [current prices](https://www.anthropic.com/pricing).
+
+### Model provider
+
+The agent reaches the model through a small provider layer ([`llm.py`](mdo_agent/llm.py)), so the provider can change without rewriting the agent. Two are available:
+
+- `anthropic` (default): the Anthropic API, exactly as before.
+- `openai_compatible`: Chat Completions with tools over HTTP, to the address in `MDO_AGENT_BASE_URL`: a model served on the premises by Ollama, the llama.cpp server or vLLM, for example. **No local model has been tested yet; answer quality with one is unknown until the evals are run with it.**
+
+The tool loop is the agent's own and keeps the same limits for every provider: 12 replies of the model per question at most, 180 seconds, 500 rows. With real data, the agreement must allow the provider (`allowed_model_providers` above; a local server is one whose host is this computer or is listed in `local_model_hosts`). [docs/partner-install.md](docs/partner-install.md) says what a partner needs to run everything on its own premises.
 
 ## Test it
 
@@ -144,21 +162,30 @@ pip install -r requirements-dev.txt
 ruff check .
 python -m pytest                                        # invented system: no data, no API key
 MDO_TEST_REAL_DATA=1 python -m pytest tests/test_real_data.py   # the real tables against the project (your computer only)
-python evals/run_evals.py --dry-run                     # the eval questions and their expected values
-python evals/run_evals.py                               # asks the model each question and grades the answers
+python evals/run_evals.py --dry-run                     # the whole evaluation with a scripted model: no key, no cost
+python evals/run_evals.py                               # asks the real model each question and grades the answers (paid)
 ```
 
 | Layer | What it checks | Model? |
 |---|---|---|
 | `tests/test_build.py` | What the build keeps and drops, reports not received, no data can be committed | No |
+| `tests/test_small_counts.py` | Deaths from 1 to 4 by district and week never leave the build; every total is built from the masked weeks, as a range where it includes them; no pair of tool results (a place against its parts, a year against its weeks, two overlapping periods) narrows a masked count; allowed columns enforced by the build and the tools | No |
+| `tests/test_grounding_and_cautions.py` | The check of the answer's figures (how numbers are read, what is a source, what is not checked), and the cautions of every tool result reaching the reader, in the web app and `ask.py` | Scripted |
 | `tests/test_tools.py` | Every tool against values recomputed from the tables, including its cautions and error messages | No |
 | `tests/test_publish_and_loop.py` | Chart checks and the agent loop with [scripted replies](tests/scripted_model.py), and the real SDK against a fake API | Scripted |
 | `tests/test_web.py` | Streaming, password, sessions, limits, startup rule | Scripted |
 | `tests/test_browser.py` | The client in real Chrome or Edge under the production security policy: every chart type, injected HTML, CSV, history, phone width | Scripted |
 | `tests/test_real_data.py` | Every national series against the project's own table | No |
-| `evals/run_evals.py` | 24 questions: the right number, the expected cautions and refusals, the right tools | **Live** |
+| `tests/test_evals.py` | The evaluation itself: questions, expected values computed apart from the agent, grading of ranges and masked values, the report, and the dry run end to end | Scripted |
+| `evals/run_evals.py` | 44 reference questions and 11 attacks (3 over two turns): the right figures, ranges for masked totals, refusals and cautions, the right tools | **Live** |
 
-Only the evals say how good the model's answers are. A full run makes paid API calls, once per question plus its tool rounds. Run them after any change to [the instructions](mdo_agent/system_prompt.md) or the tools.
+Only the evals say how good the model's answers are. See [evals/README.md](evals/README.md) for the thresholds (proposed, to be confirmed by the owner before the first run), how the expected values are computed, and how to run it:
+
+- **Dry run** (`--dry-run`): a scripted model on demo data, through the real agent loop and tools. No key, no cost; CI runs it. It tests the pipeline, not a model.
+- **Demo data with the real model** (default): needs `ANTHROPIC_API_KEY`, or another provider set as in [Model provider](#model-provider); the report records the provider and the model. One run asks 52 questions and 3 two-turn cases, each with a few tool rounds: run `--only` on a few questions first to know the cost, after filling the prices in [`evals/prices.json`](evals/prices.json) (left empty; tokens are always counted).
+- **Real data** (`--data real`): on the owner's computer only, under the agreement, with the project folder available.
+
+Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: results count only once versioned.** On real data the report holds aggregate scores only. Run the evals after any change to [the instructions](mdo_agent/system_prompt.md) or the tools. The [agent card](docs/agent-card.md) states the intended use, limits and evaluation status.
 
 ## Repository
 
@@ -166,20 +193,24 @@ Only the evals say how good the model's answers are. A full run makes paid API c
 ├── build_agent_data.py    project outputs -> aggregate tables (the only step that reads the project)
 ├── ask.py                 command line: questions to the model
 ├── mdo_cli.py             command line: the tools, no API key
-├── limits.json            limits per question and for the web app
+├── limits.json            limits per question and for the web app, and the small-count rule
 ├── run_web.bat            starts the web app on this computer
 ├── mdo_agent/
 │   ├── catalog.py         disease names, cautions, model tables
+│   ├── columns.py         the columns each table may hold
 │   ├── data_notes.csv     the documented rules and limits of the data
 │   ├── tools.py           the read-only tools
 │   ├── results.py         checks what is published
+│   ├── grounding.py       checks the answer's figures against the tool results
 │   ├── system_prompt.md   the instructions: how to read the data, answer style
+│   ├── llm.py             model providers: Anthropic, or an OpenAI-compatible server
 │   └── agent.py           tool loop, history, token counts
 ├── web/                   FastAPI server and browser client (Vega served locally)
 ├── skill/                 the same tools as a skill for any assistant
 ├── demo/                  the invented system behind the demo and the tests
-├── docs/                  screenshots and the script that makes them
-├── tests/, evals/         offline tests; live evals
+├── docs/                  agent card, partner installation, screenshots and the script that makes them
+├── tests/                 offline tests
+├── evals/                 the B.7 evaluation: questions, expected values, thresholds, runner, reports
 └── data/, demo_data/      generated, not versioned
 ```
 

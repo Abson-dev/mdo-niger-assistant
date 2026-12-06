@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 REPO = Path(__file__).resolve().parents[1]
-for p in (REPO, REPO / "web", REPO / "tests", REPO / "demo", REPO / "evals"):
+for p in (REPO, REPO / "web", REPO / "tests", REPO / "demo", REPO / "evals", REPO / "evals" / "expected"):
     sys.path.insert(0, str(p))
 
 REAL = os.environ.get("MDO_TEST_REAL_DATA") == "1"

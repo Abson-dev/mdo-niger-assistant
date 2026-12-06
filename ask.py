@@ -3,8 +3,10 @@
     python ask.py "Which regions had the highest meningitis incidence in 2022?"
     python ask.py            # interactive: type questions, 'reset' to start over, 'quit' to leave
 
-Options: --sources prints the tool calls behind each answer.
-Needs an Anthropic API key (ANTHROPIC_API_KEY) or a profile from `ant auth login`.
+Each answer is followed by the cautions of every table behind it, and by the figures that were not found in the tool
+results of the question. Options: --sources prints the tool calls behind each answer.
+Needs an Anthropic API key (ANTHROPIC_API_KEY) or a profile from `ant auth login`, or another provider configured with
+MDO_AGENT_PROVIDER (README.md).
 """
 from __future__ import annotations
 
@@ -16,18 +18,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import anthropic  # noqa: E402
 
-from mdo_agent import tools  # noqa: E402
-from mdo_agent.agent import MODEL, MdoAgent  # noqa: E402
+from mdo_agent import agreement, llm, tools  # noqa: E402
+from mdo_agent.agent import MODEL, PROVIDER, MdoAgent  # noqa: E402
 
 
 def show(answer, sources: bool) -> None:
     print("\n" + answer.text + "\n")
+    if answer.caveats:
+        print("Cautions:")
+        for c in answer.caveats:
+            print(f"  - {c}")
+        print()
+    g = answer.grounding
+    if g["unverified"]:
+        print("Not found in the tool results of this question, check before use: " + ", ".join(g["unverified"]))
+    if g["from_question"]:
+        print("From the question, not checked: " + ", ".join(g["from_question"]))
+    if g["unverified"] or g["from_question"]:
+        print()
+    elif g["checked"] or g.get("skipped"):
+        print(f"All {g['checked']} figures checked were found in the tool results; {g.get('skipped', 0)} not checked "
+              "(years, small whole numbers, units).\n")
     if sources and answer.tool_calls:
         print("Sources (tool calls):")
         for c in answer.tool_calls:
             args = ", ".join(f"{k}={v!r}" for k, v in c["args"].items())
             print(f"  - {c['tool']}({args})")
-    print(f"[{MODEL} · {answer.input_tokens:,} input / {answer.output_tokens:,} output tokens]\n")
+    print(f"[{PROVIDER}: {MODEL} ·{answer.input_tokens:,} input / {answer.output_tokens:,} output tokens]\n")
 
 
 def main() -> int:
@@ -46,6 +63,9 @@ def main() -> int:
     except anthropic.AnthropicError as e:
         print(f"Could not create the API client: {e}\nSet ANTHROPIC_API_KEY or run `ant auth login`.")
         return 1
+    except (agreement.AgreementError, llm.ProviderError) as e:
+        print(e)
+        return 1
 
     def run(q: str) -> None:
         try:
@@ -58,6 +78,8 @@ def main() -> int:
             print("Network error: check the internet connection.")
         except anthropic.APIStatusError as e:
             print(f"API error {e.status_code}: {e.message}")
+        except llm.ProviderError as e:
+            print(e)
         except TypeError as e:
             if "authentication" not in str(e):
                 raise

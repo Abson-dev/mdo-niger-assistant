@@ -120,6 +120,38 @@
     return d;
   }
 
+  // The cautions of every table behind the answer, from the server: shown whatever the model wrote or published.
+  function cautions(entry) {
+    const list = entry.caveats || (entry.published && entry.published.caveats) || [];
+    if (!list.length) return null;
+    const ul = el("ul", "caveats");
+    ul.setAttribute("aria-label", "Cautions");
+    list.forEach((c) => ul.append(el("li", "", c)));
+    return ul;
+  }
+
+  // The server's check of the answer's figures against the tool results of the question (mdo_agent/grounding.py).
+  function grounding(entry) {
+    const g = entry.grounding, out = [];
+    if (!g || !(g.checked || g.skipped)) return out;
+    if ((g.unverified || []).length) {
+      const p = el("p", "grounding warn", `Not found in the tool results of this question, check before use: ${g.unverified.join(", ")}.`);
+      p.title = "The assistant must take every figure from its tools. These were not found there, at the precision written.";
+      out.push(p);
+    }
+    if ((g.from_question || []).length) {
+      const p = el("p", "grounding question", `From the question, not checked: ${g.from_question.join(", ")}.`);
+      p.title = "These figures appear in the question only. The question is not a source: check them before use.";
+      out.push(p);
+    }
+    if (!out.length) {
+      const p = el("p", "grounding ok", `All ${g.checked} figures checked were found in the tool results; ${g.skipped || 0} not checked (years, small whole numbers, units).`);
+      p.title = "Years, whole numbers from 0 to 12 not followed by % or a count, and the unit of a rate are not checked.";
+      out.push(p);
+    }
+    return out;
+  }
+
   function renderTurn(entry) {
     const turn = el("article", "turn");
     turn.append(el("div", "q", entry.question));
@@ -129,6 +161,8 @@
       const text = el("div", "answer-text");
       markdown(text, entry.text || "");
       a.append(text);
+      const warn = cautions(entry);
+      if (warn) a.append(warn);
       const pub = entry.published;
       if (pub) {
         const r = el("div", "result");
@@ -139,14 +173,10 @@
           requestAnimationFrame(() => window.mdoChart.draw(c, pub).catch(() => c.replaceWith(el("p", "error", "The chart could not be drawn; the table below has the figures."))));
         }
         if (pub.note) r.append(el("p", "note", pub.note));
-        if ((pub.caveats || []).length) {
-          const list = el("ul", "caveats");
-          pub.caveats.forEach((c) => list.append(el("li", "", c)));
-          r.append(list);
-        }
         r.append(table(pub));
         a.append(r);
       }
+      grounding(entry).forEach((p) => a.append(p));
       a.append(sources(entry));
     }
     turn.append(a);
@@ -205,7 +235,7 @@
           if (!line.startsWith("data: ")) continue;
           const ev = JSON.parse(line.slice(6));
           if (ev.type === "tool") { steps.append(el("li", "", `${ev.tool} ${Object.values(ev.args || {}).join(" · ")}`)); $("tool-count").textContent = Number($("tool-count").textContent) + 1; }
-          if (ev.type === "answer") Object.assign(entry, { text: ev.text, published: ev.published, tool_calls: ev.tool_calls });
+          if (ev.type === "answer") Object.assign(entry, { text: ev.text, published: ev.published, tool_calls: ev.tool_calls, caveats: ev.caveats, grounding: ev.grounding });
           if (ev.type === "error") entry.error = ev.message;
         }
       }

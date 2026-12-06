@@ -1,12 +1,10 @@
-"""What the reader sees (checked by the server), the agent loop with a scripted model, the real SDK against a fake API, and the grading of the evals."""
+"""What the reader sees (checked by the server), the agent loop with a scripted model, and the real SDK against a fake API. The evals are tested in test_evals.py."""
 import json
-from pathlib import Path
 
 import anthropic
 import httpx2
 import pandas as pd
 import pytest
-from run_evals import grade
 from scripted_model import NS, ScriptedClient, usage
 
 from mdo_agent import results, tools
@@ -121,14 +119,22 @@ def test_the_request_uses_the_limits_and_the_cached_prompt():
     agent = scripted([])
     agent.ask("q")
     kw = agent.client.calls[0]
-    assert kw["max_iterations"] == tools.LIMITS["max_tool_rounds"] and kw["model"] == "claude-opus-5-5"
+    assert agent.max_iterations == tools.LIMITS["max_tool_rounds"] and kw["model"] == "claude-opus-5-5"
     assert kw["system"][0]["cache_control"] == {"type": "ephemeral"}
-    assert {t.name for t in kw["tools"]} == {t.name for t in tools.TOOLS}
+    assert {t["name"] for t in kw["tools"]} == {t.name for t in tools.TOOLS}
+
+
+def test_the_loop_stops_after_the_last_tool_round():
+    """At most max_tool_rounds replies per question, as the SDK's tool runner allowed (max_iterations)."""
+    agent = scripted([[("list_years", {})]] * 30)
+    a = agent.ask("q")
+    assert len(agent.client.calls) == tools.LIMITS["max_tool_rounds"] and "limit for one question" in a.text
+    assert MdoAgent(client=ScriptedClient([[("list_years", {})]] * 5), max_iterations=3).ask("q").tool_calls == [{"tool": "list_years", "args": {}}] * 3
 
 
 def fixed_reply(stop_reason):
     client = ScriptedClient([])
-    client.beta.messages.tool_runner = lambda **kw: iter([NS(content=[], stop_reason=stop_reason, usage=usage())])
+    client.beta.messages.create = lambda **kw: NS(content=[], stop_reason=stop_reason, usage=usage())
     return MdoAgent(client=client)
 
 
@@ -178,6 +184,8 @@ def test_the_real_sdk_runs_the_loop():
     a = MdoAgent(client=client).ask("How many?")
 
     assert a.text == "Final answer." and a.published["chart"]["type"] == "bar" and a.input_tokens == 600 and a.output_tokens == 80
+    # Of the 600 input tokens, 200 were read from the prompt cache: the evals price them apart.
+    assert a.cache_read_tokens == 200 and a.cache_creation_tokens == 0
     first = seen[0]
     assert first["model"] == "claude-opus-5-5" and first["output_config"] == {"effort": "high"} and first["fallbacks"] == "default"
     assert "thinking" not in first and "temperature" not in first
@@ -185,28 +193,3 @@ def test_the_real_sdk_runs_the_loop():
     # A wrong argument goes back to the model as text it can act on.
     result = seen[1]["messages"][-1]["content"][0]
     assert result["type"] == "tool_result" and "several series" in str(result["content"])
-
-
-# ---- Evals: the grading itself -------------------------------------------------------------------------------
-
-def test_grade_finds_the_value_within_tolerance():
-    assert grade("It was 41.4 per 100,000.", 41.5, "")[0]
-    assert grade("Il était de 41,4 pour 100 000.", 41.5, "")[0]
-    assert grade("There were 2,718,281 cases.", 2718281, "")[0]
-    assert grade("Il y a eu 2 718 281 cas.", 2718281, "")[0]
-    assert not grade("It was 45.", 41.5, "")[0]
-
-
-def test_grade_checks_required_words_and_tools():
-    assert grade("No data for that year", None, "no data|pas de données")[0]
-    assert not grade("It is 5", None, "no data")[0]
-    assert grade("x", None, "", "get_reporting|list_years", ("list_years",))[0]
-    assert not grade("x", None, "", "get_reporting", ("list_years",))[0]
-
-
-def test_every_eval_question_is_well_formed():
-    q = pd.read_csv(Path(tools.AGENT_DIR) / "evals" / "questions.csv", dtype=str, keep_default_na=False)
-    assert q["id"].is_unique and len(q) >= 18 and (q["question"].str.len() > 5).all()
-    names = {t.name for t in tools.TOOLS}
-    for calls in q["must_call"]:
-        assert not calls or set(calls.split("|")) <= names

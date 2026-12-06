@@ -47,12 +47,13 @@ def test_reports_not_received_add_up(built):
 
 def test_expected_live_births_are_dropped(built):
     root, _ = built
-    assert "live_births" not in pd.read_csv(root / "out" / "maternal_deaths.csv").columns
+    for by in ("year", "week"):
+        assert "live_births" not in pd.read_csv(root / "out" / f"maternal_deaths_{by}.csv").columns
 
 
 def test_missing_project_files_are_reported():
     with tempfile.TemporaryDirectory() as tmp, pytest.raises(SystemExit, match="Run the project's pipeline"):
-        build(Path(tmp), Path(tmp) / "out")
+        build(Path(tmp), Path(tmp) / "out", synthetic=True)
 
 
 def test_catalog_covers_every_disease_and_the_notes_load():

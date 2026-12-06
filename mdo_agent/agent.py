@@ -1,19 +1,24 @@
-"""The MDO Niger assistant: Claude with read-only tools over the aggregate tables."""
+"""The MDO Niger assistant: a model with read-only tools over the aggregate tables.
+
+The model is reached through the provider layer (llm.py): the Anthropic API by default, or an OpenAI-compatible
+server such as a local model. The tool loop is written here, with the same limits for every provider: at most
+max_tool_rounds replies from the model per question, seconds_per_question in all, both in limits.json.
+"""
 from __future__ import annotations
 
-import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
-import anthropic
+from . import agreement, grounding, llm, results, tools
 
-from . import results, tools
-
-MODEL = os.environ.get("MDO_AGENT_MODEL", "claude-opus-5-5")
-EFFORT = os.environ.get("MDO_AGENT_EFFORT", "high")
+SETTINGS = llm.settings_from_env(tools.LIMITS["seconds_per_question"])
+PROVIDER = SETTINGS.provider
+MODEL = SETTINGS.model
+EFFORT = SETTINGS.effort
 SYSTEM = (Path(__file__).with_name("system_prompt.md")).read_text(encoding="utf-8")
+MAX_TOKENS = 16000
 
 
 @dataclass
@@ -24,15 +29,45 @@ class Answer:
     output_tokens: int = 0
     refused: bool = False
     published: dict | None = None
+    # The cautions of every tool result of the question, once each: shown whatever the model writes or publishes.
+    caveats: list[str] = field(default_factory=list)
+    # Which figures of the answer were found in the tool results of the question (grounding.check).
+    grounding: dict = field(default_factory=grounding.empty)
+    # Of input_tokens (which counts every input token), those read from or written to the prompt cache: the evals price them apart.
+    cache_read_tokens: int = 0
+    cache_creation_tokens: int = 0
+
+
+def tool_specs() -> list[dict]:
+    """The tool definitions as the model receives them: name, description and JSON schema of the arguments."""
+    return [{"name": t.name, "description": t.description, "input_schema": t.input_schema} for t in tools.TOOLS]
+
+
+def run_tool(call: llm.ToolCall) -> tuple[str, bool]:
+    """(result text, is an error). A wrong argument comes back from the tool as text it can act on; arguments that do
+    not fit the tool's schema, or that could not be read, come back as an error, as the SDK's tool runner did."""
+    if call.error:
+        return call.error, True
+    tool = {t.name: t for t in tools.TOOLS}.get(call.name)
+    if tool is None:
+        return f"Unknown tool '{call.name}'. The tools are: {', '.join(t.name for t in tools.TOOLS)}.", True
+    try:
+        return tool.call(call.input), False
+    except Exception as e:  # shown to the model, which can correct the call
+        return f"Error: {e!r}", True
 
 
 class MdoAgent:
     """Multi-turn assistant. Each question runs a tool loop; earlier questions and answers are kept as conversation
     history so follow-ups ("and in Zinder?") work."""
 
-    def __init__(self, client: anthropic.Anthropic | None = None, max_iterations: int | None = None):
-        # A stalled request must not outlive the time allowed for a question.
-        self.client = client or anthropic.Anthropic(timeout=tools.LIMITS["seconds_per_question"], max_retries=1)
+    def __init__(self, client=None, max_iterations: int | None = None, provider: llm.Provider | None = None):
+        # client: an Anthropic client to use as is (tests, the evals' dry run). A stalled request must not outlive the
+        # time allowed for a question: the provider's timeout is seconds_per_question unless MDO_AGENT_TIMEOUT says less.
+        self.provider = provider or llm.make(SETTINGS, client)
+        # Real tables go only to a provider the data-sharing agreement allows.
+        agreement.require_provider(tools.DATA, self.provider.name, self.provider.base_url)
+        self.client = client
         self.max_iterations = max_iterations or tools.LIMITS["max_tool_rounds"]
         self.history: list[dict] = []
 
@@ -40,27 +75,26 @@ class MdoAgent:
         tools.begin_question(on_event)
         deadline = time.monotonic() + tools.LIMITS["seconds_per_question"]
         messages = self.history + [{"role": "user", "content": question}]
-        runner = self.client.beta.messages.tool_runner(
-            model=MODEL,
-            max_tokens=16000,
-            # The fixed system prompt (and the tool definitions before it) is cached across questions.
-            system=[{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
-            tools=tools.TOOLS,
-            messages=messages,
-            output_config={"effort": EFFORT},
-            # If the model declines a request, the API retries it on a fallback model automatically.
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
-            max_iterations=self.max_iterations,
-        )
-        last, n_in, n_out, timed_out = None, 0, 0, False
-        for message in runner:
-            last = message
-            n_in += message.usage.input_tokens + (message.usage.cache_read_input_tokens or 0) + (message.usage.cache_creation_input_tokens or 0)
-            n_out += message.usage.output_tokens
+        specs = tool_specs()
+        last, usage, timed_out, rounds = None, llm.Usage(), False, 0
+        # The loop of the SDK's tool runner, with the same limits: at most max_iterations replies; the tools of a reply
+        # run only if the time is not up; a reply that asks for no tool ends the question.
+        while rounds < self.max_iterations:
+            reply = self.provider.complete(SYSTEM, messages, specs, MAX_TOKENS)
+            rounds += 1
+            last = reply
+            for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"):
+                setattr(usage, k, getattr(usage, k) + getattr(reply.usage, k))
             if time.monotonic() > deadline:
                 timed_out = True
                 break
+            if reply.stop_reason == "pause_turn":  # the server has not finished the turn: send it back as it is
+                messages = messages + self.provider.assistant_turn(reply)
+                continue
+            if reply.stop_reason != "tool_use" or not reply.tool_calls:
+                break
+            outputs = [(call, *run_tool(call)) for call in reply.tool_calls]
+            messages = messages + self.provider.assistant_turn(reply) + self.provider.tool_results(outputs)
 
         if last is None:
             return Answer("No response from the model.")
@@ -68,17 +102,23 @@ class MdoAgent:
             text = "The model declined this request."
             refused = True
         else:
-            text = "\n".join(b.text for b in last.content if b.type == "text").strip()
+            text = last.text.strip()
             refused = False
             if last.stop_reason == "max_tokens":
                 text += "\n\n[Answer cut off at the token limit.]"
             elif timed_out or last.stop_reason == "tool_use":
                 # A question that uses up its time or its tool rounds says so rather than end on nothing.
                 text = (text + "\n\n[Stopped at the limit for one question: narrow it and ask again.]").strip()
+        # Every figure must come from this question's tool results. Neither the question, the earlier turns (sent back
+        # by the browser), nor the instructions count as sources.
+        checked = grounding.empty()
+        if text and not refused:
+            checked = grounding.check(text, list(tools.OUTPUTS), question)
         # Keep only the question and the final answer in the history (append-only).
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text or "(no text)"}]
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(tools.RESULTS, tools.LIMITS, tools.regions())
-        return Answer(text, list(tools.TRACE), n_in, n_out, refused, published)
+        return Answer(text, list(tools.TRACE), usage.input_tokens, usage.output_tokens, refused, published, list(tools.CAVEATS), checked,
+                      usage.cache_read_tokens, usage.cache_creation_tokens)
 
     def reset(self) -> None:
         self.history.clear()
