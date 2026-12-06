@@ -52,7 +52,7 @@ def test_expected_live_births_are_dropped(built):
 
 def test_missing_project_files_are_reported():
     with tempfile.TemporaryDirectory() as tmp, pytest.raises(SystemExit, match="Run the project's pipeline"):
-        build(Path(tmp), Path(tmp) / "out")
+        build(Path(tmp), Path(tmp) / "out", synthetic=True)
 
 
 def test_catalog_covers_every_disease_and_the_notes_load():

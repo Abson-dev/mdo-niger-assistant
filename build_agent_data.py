@@ -2,6 +2,9 @@
 
     python build_agent_data.py                         # project in ../MDO - Niger, or MDO_NIGER_PROJECT
     python build_agent_data.py --project PATH --out data
+    python build_agent_data.py --purge                 # delete the real tables, for example when the agreement ends
+
+Building from real data needs a valid data-sharing agreement in agreement.local.json (see mdo_agent/agreement.py).
 
 This is the only step that reads the project's files. The tools read only the folder written here. Nothing in this
 step or in the tools changes a value from the project: it reshapes the tables, keeps the total population as the one
@@ -18,6 +21,7 @@ from pathlib import Path
 
 import pandas as pd
 
+from mdo_agent import agreement
 from mdo_agent.catalog import MODEL_TABLES
 
 REPO = Path(__file__).resolve().parent
@@ -85,6 +89,11 @@ def malaria_testing(source: dict[str, pd.DataFrame]) -> pd.DataFrame:
 
 
 def build(project: Path, out: Path, synthetic: bool = False) -> dict:
+    if not synthetic:
+        try:
+            agreement.check_agreement()
+        except agreement.AgreementError as e:
+            raise SystemExit(str(e)) from None
     processed, app, models = project / "data" / "processed", project / "app" / "data", project / "analysis" / "output" / "tables"
     source = {n: read(processed, n) for n in PROCESSED} | {n: read(app, n) for n in APP}
     out.mkdir(parents=True, exist_ok=True)
@@ -145,7 +154,12 @@ def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--project", default=os.environ.get("MDO_NIGER_PROJECT", str(REPO.parent / "MDO - Niger")))
     p.add_argument("--out", default=str(REPO / "data"))
+    p.add_argument("--purge", action="store_true", help="delete the real tables in --out (when the agreement ends) and stop")
     a = p.parse_args()
+    if a.purge:
+        out = Path(a.out)
+        raise SystemExit(f"{out} holds synthetic tables: nothing to purge." if agreement.is_synthetic(out)
+                         else f"Deleted {agreement.purge(out)} entries of real tables in {out}.")
     info = build(Path(a.project), Path(a.out))
     print(json.dumps(info, indent=2))
 

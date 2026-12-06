@@ -113,12 +113,13 @@ This needs the project's outputs and the data owners' agreement.
    ```powershell
    setx ANTHROPIC_API_KEY "sk-ant-..."     # Windows, then open a new terminal
    ```
-3. **Project.** Keep [msf-mdo-niger](https://github.com/Abson-dev/msf-mdo-niger) next to this folder as `MDO - Niger`, or set `MDO_NIGER_PROJECT` to its path. Run its pipeline (`rebuild_data.bat`) and, for the model tables, `analysis/run_models.R`.
-4. **Tables** (a few seconds; rerun after any change in the project):
+3. **Agreement record.** Real tables are built and read only while the data-sharing agreement is recorded on this computer, complete and in force. Copy `agreement.local.example.json` to `agreement.local.json` (ignored by Git) and fill it in: the agreement's reference, the data owner, dates, scope, authorised roles, and the SHA-256 of the signed document (`certutil -hashfile signed.pdf SHA256` on Windows), optionally with `signed_copy_path` so the copy is checked too. The build, the tools and the web app refuse real tables without it. When the agreement ends, delete the real tables with `python build_agent_data.py --purge`, and clear the browser's chat history.
+4. **Project.** Keep [msf-mdo-niger](https://github.com/Abson-dev/msf-mdo-niger) next to this folder as `MDO - Niger`, or set `MDO_NIGER_PROJECT` to its path. Run its pipeline (`rebuild_data.bat`) and, for the model tables, `analysis/run_models.R`.
+5. **Tables** (a few seconds; rerun after any change in the project):
    ```bash
    python build_agent_data.py
    ```
-5. **Start**: `run_web.bat`, or `python web/app.py` with `MDO_AGENT_ALLOW_UNLOCKED=true`.
+6. **Start**: `run_web.bat`, or `python web/app.py` with `MDO_AGENT_ALLOW_UNLOCKED=true`.
 
 On a server, always set a password and put HTTPS in front of it: `APP_PASSWORD=... HOST=0.0.0.0 python web/app.py`.
 
@@ -131,6 +132,7 @@ On a server, always set a password and put HTTPS in front of it: `APP_PASSWORD=.
 | `MDO_AGENT_MODEL` | `claude-opus-5-5` | Model |
 | `MDO_AGENT_EFFORT` | `high` | `low` to `max`; `medium` costs less and is often enough for look-ups |
 | `MDO_AGENT_DATA` | `data/` | Folder of the tables |
+| `MDO_AGREEMENT` | `agreement.local.json` | The data-sharing agreement record that real tables need |
 | `MDO_NIGER_PROJECT` | `../MDO - Niger` | The project's folder |
 
 The MSF logo is not in this repository. The build copies it from the project when it is there; without it the app runs with no logo.
