@@ -2,7 +2,7 @@
 
 ## Reporting a problem
 
-Please report a vulnerability, or any surveillance data you find in this repository, privately to the repository owner, not in a public issue. If a report concerns exposed data, it will also be raised with the data owners.
+Please report a vulnerability, or any surveillance data you find in this repository, privately through [GitHub's private vulnerability reporting](https://github.com/Abson-dev/mdo-niger-assistant/security/advisories/new), not in a public issue. If a report concerns exposed data, it will also be raised with the data owners.
 
 ## What the design protects
 
