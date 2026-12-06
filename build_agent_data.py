@@ -6,9 +6,11 @@
 
 Building from real data needs a valid data-sharing agreement in agreement.local.json (see mdo_agent/agreement.py).
 
-This is the only step that reads the project's files. The tools read only the folder written here. Nothing in this
-step or in the tools changes a value from the project: it reshapes the tables, keeps the total population as the one
-denominator, and marks district reports that were not received.
+This is the only step that reads the project's files. The tools read only the folder written here. This step reshapes
+the tables, keeps the total population as the one denominator and marks district reports that were not received. It
+changes values in one way only: deaths from 1 to 4 in a district and a week are masked (the provisional small-count
+rule in limits.json), after the regional and national totals are computed. Every table it writes must hold only the
+columns allowed in mdo_agent/columns.py: otherwise nothing is written.
 """
 from __future__ import annotations
 
@@ -21,10 +23,12 @@ from pathlib import Path
 
 import pandas as pd
 
-from mdo_agent import agreement
+from mdo_agent import agreement, columns
 from mdo_agent.catalog import MODEL_TABLES
 
 REPO = Path(__file__).resolve().parent
+LIMITS = json.loads((REPO / "limits.json").read_text(encoding="utf-8"))
+MATERNAL = ["deaths_notified", "deaths_investigated"]
 PROCESSED = ["mdo_long", "mdo_annual", "mdo_regional", "mdo_district", "mdo_weekly", "mdo_weekly_region", "mdo_summary", "mdo_years",
              "completeness_weekly", "completeness_2024_cumulative", "maternal_deaths", "dhis2_vs_workbook_2024", "district_regions",
              "validation_checks"]
@@ -36,6 +40,34 @@ def read(folder: Path, name: str) -> pd.DataFrame:
     if not path.exists():
         raise SystemExit(f"Missing {path}. Run the project's pipeline first (rebuild_data.bat in msf-mdo-niger).")
     return pd.read_csv(path, low_memory=False)
+
+
+def mask_small_deaths(df: pd.DataFrame, cols: list[str], below: int) -> pd.DataFrame:
+    """Deaths from 1 to below - 1 become empty, and a column <col>_masked says 'fewer than <below>'. Zero stays zero."""
+    out = df.copy()
+    for col in cols:
+        small = out[col].between(1, below - 1)
+        out[col] = out[col].mask(small)
+        out[f"{col}_masked"] = pd.Series(f"fewer than {below}", index=out.index, dtype=object).where(small)
+    return out
+
+
+def maternal_tables(source: pd.DataFrame, below: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Maternal deaths by year and by week, national, by region and by district. Totals are summed from the unmasked
+    district weeks; only the district weeks are masked. min_count: a period with nothing recorded stays empty."""
+    def total(keys: list[str]) -> pd.DataFrame:
+        return source.groupby(keys)[MATERNAL].sum(min_count=1).reset_index()
+
+    def levels(keys: list[str], mask: bool) -> pd.DataFrame:
+        district = total(keys + ["region", "district"]).rename(columns={"district": "place"}).assign(level="district")
+        parts = [total(keys).assign(level="national", region="", place="Niger"),
+                 total(keys + ["region"]).assign(level="region", place=lambda d: d.region),
+                 mask_small_deaths(district, MATERNAL, below) if mask else district]
+        return pd.concat(parts, ignore_index=True)
+
+    year = levels(["year"], mask=False)[columns.ALLOWED["maternal_deaths_year"]]
+    week = levels(["year", "week"], mask=True)[columns.ALLOWED["maternal_deaths_week"]]
+    return year, week
 
 
 def annual_table(source: dict[str, pd.DataFrame]) -> pd.DataFrame:
@@ -51,8 +83,9 @@ def annual_table(source: dict[str, pd.DataFrame]) -> pd.DataFrame:
     return out[cols]
 
 
-def weekly_tables(source: dict[str, pd.DataFrame]) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """National and regional weeks with the number of reports not received; district weeks with their report status."""
+def weekly_tables(source: dict[str, pd.DataFrame], below: int) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """National and regional weeks with the number of reports not received; district weeks with their report status
+    and their small death counts masked."""
     grid = source["completeness_weekly"]
     missing = grid[grid.status == "N"]
     nat_miss = missing.groupby(["year", "week"]).size().rename("reports_not_received").reset_index()
@@ -74,7 +107,7 @@ def weekly_tables(source: dict[str, pd.DataFrame]) -> tuple[pd.DataFrame, pd.Dat
     # A report not received is unknown, not zero.
     gone = long.report == "not received"
     long.loc[gone, ["cases", "deaths"]] = float("nan")
-    return weekly[["disease", "year", "week", "level", "place", "cases", "deaths", "reports_not_received"]], long
+    return weekly[["disease", "year", "week", "level", "place", "cases", "deaths", "reports_not_received"]], mask_small_deaths(long, ["deaths"], below)
 
 
 def malaria_testing(source: dict[str, pd.DataFrame]) -> pd.DataFrame:
@@ -88,6 +121,25 @@ def malaria_testing(source: dict[str, pd.DataFrame]) -> pd.DataFrame:
     return out[["year", "level", "place", "tested", "positive", "positivity_pct"]]
 
 
+def check_columns(tables: dict[str, pd.DataFrame], models: Path) -> None:
+    """Refuse the build, before anything is written, if a table has a column off its list."""
+    problems = []
+    for name, table in tables.items():
+        try:
+            columns.check(name, table.columns)
+        except columns.ColumnError as e:
+            problems.append(str(e))
+    for name in MODEL_TABLES:
+        path = models / f"{name}.csv"
+        if path.exists():
+            try:
+                columns.check(f"models/{name}", pd.read_csv(path, nrows=0).columns)
+            except columns.ColumnError as e:
+                problems.append(str(e))
+    if problems:
+        raise SystemExit("Build refused, nothing written:\n" + "\n".join(problems))
+
+
 def build(project: Path, out: Path, synthetic: bool = False) -> dict:
     if not synthetic:
         try:
@@ -96,9 +148,10 @@ def build(project: Path, out: Path, synthetic: bool = False) -> dict:
             raise SystemExit(str(e)) from None
     processed, app, models = project / "data" / "processed", project / "app" / "data", project / "analysis" / "output" / "tables"
     source = {n: read(processed, n) for n in PROCESSED} | {n: read(app, n) for n in APP}
-    out.mkdir(parents=True, exist_ok=True)
+    below = int(LIMITS["mask_deaths_below"])
 
-    weekly, district_week = weekly_tables(source)
+    weekly, district_week = weekly_tables(source, below)
+    maternal_year, maternal_week = maternal_tables(source["maternal_deaths"], below)
     tables = {
         "annual": annual_table(source),
         "weekly": weekly,
@@ -107,7 +160,8 @@ def build(project: Path, out: Path, synthetic: bool = False) -> dict:
         "places": source["district_regions"],
         "reporting_grid": source["completeness_weekly"],
         "reporting_2024": source["completeness_2024_cumulative"],
-        "maternal_deaths": source["maternal_deaths"].drop(columns="live_births"),
+        "maternal_deaths_year": maternal_year,
+        "maternal_deaths_week": maternal_week,
         "malaria_testing": malaria_testing(source),
         "dhis2_vs_workbook": source["dhis2_vs_workbook_2024"],
         "dhis2_region_week": source["dhis2_cases_region_week"],
@@ -115,6 +169,10 @@ def build(project: Path, out: Path, synthetic: bool = False) -> dict:
         "meningitis_week": source["meningitis_district_week"],
         "validation_checks": source["validation_checks"],
     }
+    check_columns(tables | {"district_week": district_week}, models)
+    out.mkdir(parents=True, exist_ok=True)
+    for stale in ("maternal_deaths.csv",):  # replaced by the masked tables: never leave the old one behind
+        (out / stale).unlink(missing_ok=True)
     for name, table in tables.items():
         table.to_csv(out / f"{name}.csv", index=False, encoding="utf-8")
     district_week.to_csv(out / "district_week.csv.gz", index=False, encoding="utf-8", compression={"method": "gzip", "mtime": 0})
@@ -145,6 +203,7 @@ def build(project: Path, out: Path, synthetic: bool = False) -> dict:
         "districts": int(years.districts.max()),
         "district_weeks": int(len(district_week)),
         "model_tables": found,
+        "mask_deaths_below": below,
     }
     (out / "build_info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     return info

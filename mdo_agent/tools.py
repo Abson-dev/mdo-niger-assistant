@@ -2,8 +2,9 @@
 
 Every tool reads the tables in data/ (built by build_agent_data.py) and nothing else. Each call is logged in TRACE so
 the answer can show where its numbers came from. Each table is kept under a result id that publish_result can show to
-the reader, together with the cautions that apply to it. A wrong argument returns a message, so the model can correct
-the call instead of failing.
+the reader, together with the cautions that apply to it; the cautions of every result of a question are collected in
+CAVEATS, and every text returned to the model in OUTPUTS, against which the answer's figures are checked. A wrong
+argument returns a message, so the model can correct the call instead of failing.
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 from anthropic import beta_tool
 
-from . import agreement
+from . import agreement, columns
 from . import results as res
 from .catalog import AMBIGUOUS, DISEASES, FIRST_STABLE_DISTRICT_YEAR, MODEL_TABLES, BadInput, caveats_for, norm, resolve_disease
 
@@ -28,10 +29,18 @@ LIMITS = json.loads((AGENT_DIR / "limits.json").read_text(encoding="utf-8"))
 TRACE: list[dict] = []
 RESULTS: dict[str, dict] = {}
 PUBLISHED: list[dict] = []
+CAVEATS: list[str] = []
+OUTPUTS: list[str] = []
 ON_EVENT: list[Callable[[dict], None]] = []
 MAX_ROWS = LIMITS["max_rows_to_model"]
 LEVELS = ("national", "region", "district")
 MEASURES = ("incidence_per_100k", "cases", "deaths", "cfr_pct")
+BELOW = int(LIMITS["mask_deaths_below"])
+MASKED = f"fewer than {BELOW}"
+SMALL_DEATHS = (f"Deaths from 1 to {BELOW - 1} in a district and week are masked: empty, marked '{MASKED}'. This is a provisional "
+                "small-count rule, pending the data owners' decision. Do not try to recover them. Regional and national figures are complete.")
+SMALL_DEATHS_SUMMED = (f"District deaths over several weeks are left empty where one of the weeks holds a masked count (1 to {BELOW - 1} "
+                       "deaths, a provisional small-count rule). Regional and national figures are complete.")
 
 
 def begin_question(on_event: Callable[[dict], None] | None = None) -> None:
@@ -39,20 +48,41 @@ def begin_question(on_event: Callable[[dict], None] | None = None) -> None:
     TRACE.clear()
     RESULTS.clear()
     PUBLISHED.clear()
+    CAVEATS.clear()
+    OUTPUTS.clear()
     ON_EVENT[:] = [on_event] if on_event else []
 
 
 def _table(name: str) -> pd.DataFrame:
-    """A table of data/. Real tables are read only while the data-sharing agreement is valid (agreement.py)."""
+    """A table of data/. Real tables are read only while the data-sharing agreement is valid (agreement.py), and only
+    if they were built under the current small-count rule."""
     agreement.require(DATA)
+    _build_checked()
     return _read(DATA / name)
+
+
+def check_build_info(info: dict) -> None:
+    """Tables built before the small-count rule, or under another threshold, may hold small death counts: refuse them."""
+    if info.get("mask_deaths_below") != BELOW:
+        raise FileNotFoundError(f"The tables in {DATA} were not built under the current small-count rule (mask_deaths_below = {BELOW} "
+                                "in limits.json): rebuild them with python build_agent_data.py.")
+
+
+@cache
+def _build_checked() -> None:
+    path = DATA / "build_info.json"
+    if not path.exists():
+        raise FileNotFoundError(f"{path} not found. Build it first: python build_agent_data.py")
+    check_build_info(json.loads(path.read_text(encoding="utf-8")))
 
 
 @cache
 def _read(path: Path) -> pd.DataFrame:
     if not path.exists():
         raise FileNotFoundError(f"{path} not found. Build it first: python build_agent_data.py")
-    return pd.read_csv(path, low_memory=False, keep_default_na=True)
+    df = pd.read_csv(path, low_memory=False, keep_default_na=True)
+    columns.check(columns.table_name(path), df.columns)  # a table edited by hand or built by another version
+    return df
 
 
 def _log(tool: str, **args) -> dict:
@@ -79,16 +109,23 @@ def _is_demo() -> bool:
     return path.exists() and bool(json.loads(path.read_text(encoding="utf-8")).get("synthetic"))
 
 
+def _keep_caveats(caveats: list[str]) -> None:
+    """The cautions of every result of the question, once each, in order: the reader sees them all."""
+    CAVEATS.extend(c for c in dict.fromkeys(caveats) if c not in CAVEATS)
+
+
 def _result(df: pd.DataFrame, call: dict, title: str, caveats: list[str] | None = None, head: str = "") -> str:
     """Keep a table for publish_result and return it to the model with its result id and its cautions."""
     text = _csv(df)
     if len(df) > MAX_ROWS:
         return text
     if df.empty:
+        _keep_caveats(list(caveats or []))
         return "No rows for this request. If the disease was not on the sheets that year this is no data, not zero. " + " ".join(caveats or [])
     caveats = list(caveats or [])
     if _is_demo():
         caveats.insert(0, "SYNTHETIC DEMO DATA: every value is invented.")
+    _keep_caveats(caveats)
     rid = f"R{len(RESULTS) + 1}"
     RESULTS[rid] = {"id": rid, "rows": df.reset_index(drop=True), "title": title, "tool": call["tool"], "args": call["args"], "caveats": caveats}
     notes = "".join(f"# caution: {c}\n" for c in caveats)
@@ -96,13 +133,15 @@ def _result(df: pd.DataFrame, call: dict, title: str, caveats: list[str] | None 
 
 
 def _answers_errors(fn):
-    """Return a wrong argument or an unbuilt table as text for the model, not as a crash."""
+    """Return a wrong argument as text for the model, not as a crash, and keep every text the model receives."""
     @functools.wraps(fn)
     def run(*args, **kw):
         try:
-            return fn(*args, **kw)
+            out = fn(*args, **kw)
         except BadInput as e:
-            return str(e)
+            out = str(e)
+        OUTPUTS.append(out)
+        return out
     return run
 
 
@@ -181,14 +220,15 @@ def _cut_to_week(disease: str, level: str, places: list[str], years: list[int], 
     if level == "district":
         w = _table("district_week.csv.gz")
         w = w[(w.disease == disease) & w.year.isin(years) & (w.week <= week)].rename(columns={"district": "place"})
-        if places:
-            w = w[w.place.isin(places)]
+        w = w.assign(masked=w.deaths_masked.notna())
     else:
         w = _table("weekly.csv")
-        w = w[(w.disease == disease) & (w.level == level) & w.year.isin(years) & (w.week <= week)]
-        if places:
-            w = w[w.place.isin(places)]
-    got = w.groupby(["year", "place"], as_index=False)[["cases", "deaths"]].sum()
+        w = w[(w.disease == disease) & (w.level == level) & w.year.isin(years) & (w.week <= week)].assign(masked=False)
+    if places:
+        w = w[w.place.isin(places)]
+    got = w.groupby(["year", "place"], as_index=False).agg(cases=("cases", "sum"), deaths=("deaths", "sum"), deaths_masked=("masked", "any"))
+    # A sum over weeks that include a masked count would be a wrong total, and could give the masked value back.
+    got["deaths"] = got.deaths.mask(got.deaths_masked)
     a = _table("annual.csv")
     pop = a[(a.level == level)][["year", "place", "region", "population"]].drop_duplicates(["year", "place"])
     got = got.merge(pop, how="left", on=["year", "place"])
@@ -198,6 +238,10 @@ def _cut_to_week(disease: str, level: str, places: list[str], years: list[int], 
     # A year that ends earlier than the cut is still partial for this comparison.
     got["partial_year"] = [last[y] < week for y in got.year]
     return _rates(got)
+
+
+def _summed_caveat(t: pd.DataFrame) -> list[str]:
+    return [SMALL_DEATHS_SUMMED] if "deaths_masked" in t.columns and t.deaths_masked.astype(bool).any() else []
 
 
 ANNUAL_COLS = ["disease", "year", "place", "cases", "deaths", "population", "cfr_pct", "incidence_per_100k", "through_week", "partial_year"]
@@ -292,8 +336,9 @@ def get_disease_trend(disease: str, level: str = "national", places: str = "", y
         t = a[(a.disease == dz) & (a.level == lev) & a.year.isin(ys)]
         if pl:
             t = t[t.place.isin(pl)]
+    masked = _summed_caveat(t)
     t = t[ANNUAL_COLS].sort_values(["place", "year"])
-    cautions = caveats_for(dz, ys, lev, bool(through_week), _last_weeks())
+    cautions = caveats_for(dz, ys, lev, bool(through_week), _last_weeks()) + masked
     if dropped:
         cautions.append("Years before 2017 are left out at district level.")
     return _result(t, call, f"{DISEASES[dz]['en']}: cases and incidence by year", cautions)
@@ -316,7 +361,8 @@ def get_weekly_curve(disease: str, years: str = "", level: str = "national", pla
     pl = _places(lev, places)
     if lev == "district":
         t = _table("district_week.csv.gz")
-        t = t[(t.disease == dz) & t.year.isin(ys)].rename(columns={"district": "place"})[["year", "week", "place", "region", "cases", "deaths", "report"]]
+        t = t[(t.disease == dz) & t.year.isin(ys)].rename(columns={"district": "place"})
+        t = t[["year", "week", "place", "region", "cases", "deaths", "deaths_masked", "report"]]
     else:
         t = _table("weekly.csv")
         t = t[(t.disease == dz) & (t.level == lev) & t.year.isin(ys)][["year", "week", "place", "cases", "deaths", "reports_not_received"]]
@@ -329,7 +375,10 @@ def get_weekly_curve(disease: str, years: str = "", level: str = "national", pla
         except ValueError as e:
             raise BadInput(f"weeks looks like 1-20; got '{weeks}'.") from e
     t = t.sort_values(["place", "year", "week"])
-    return _result(t, call, f"{DISEASES[dz]['en']}: weekly cases", caveats_for(dz, ys, lev, False, _last_weeks()))
+    cautions = caveats_for(dz, ys, lev, False, _last_weeks())
+    if lev == "district" and t.deaths_masked.notna().any():
+        cautions.append(SMALL_DEATHS)
+    return _result(t, call, f"{DISEASES[dz]['en']}: weekly cases", cautions)
 
 
 @tool
@@ -356,6 +405,7 @@ def rank_places(disease: str, year: int, level: str = "region", measure: str = "
     else:
         t = a[(a.disease == dz) & (a.level == lev) & (a.year == year)]
         n = a[(a.disease == dz) & (a.level == "national") & (a.year == year)]
+    masked = _summed_caveat(t)
     t = t[["place", "region", "cases", "deaths", "population", "cfr_pct", "incidence_per_100k", "through_week"]].sort_values(measure, ascending=False)
     t.insert(0, "rank", range(1, len(t) + 1))
     t["rank"] = t["rank"].where(t[measure].notna())
@@ -365,7 +415,7 @@ def rank_places(disease: str, year: int, level: str = "region", measure: str = "
     if len(n):
         first = n.iloc[0]
         head = f"# national {year}: cases={first.cases:.0f}, deaths={first.deaths:.0f}, cfr_pct={first.cfr_pct}, incidence_per_100k={first.incidence_per_100k}\n"
-    cautions = caveats_for(dz, [year], lev, bool(through_week), _last_weeks())
+    cautions = caveats_for(dz, [year], lev, bool(through_week), _last_weeks()) + masked
     if measure == "cfr_pct":
         cautions.append("Case fatality on few cases is unstable: read it with the number of cases.")
     return _result(t, call, f"{DISEASES[dz]['en']}, {year}: {measure.replace('_', ' ')} by {lev}", cautions, head)
@@ -402,7 +452,7 @@ def compare_years(disease: str, year_a: int, year_b: int, level: str = "national
     ia, ib = wide[f"incidence_per_100k_{year_a}"], wide[f"incidence_per_100k_{year_b}"]
     wide["incidence_change_pct"] = (100 * (ib - ia) / ia).where(ia > 0).round(1)
     wide.insert(1, "weeks_compared", f"1-{week}")
-    cautions = caveats_for(dz, [year_a, year_b], lev, True, last)
+    cautions = caveats_for(dz, [year_a, year_b], lev, True, last) + _summed_caveat(t)
     return _result(wide, call, f"{DISEASES[dz]['en']}: {year_a} vs {year_b}, weeks 1-{week}", cautions)
 
 
@@ -560,16 +610,19 @@ def get_maternal_deaths(years: str = "", level: str = "national", places: str = 
     pl = _places(lev, places)
     if by not in ("year", "week"):
         raise BadInput("by must be year or week.")
-    t = _table("maternal_deaths.csv")
-    t = t[t.year.isin(ys)].assign(place="Niger" if lev == "national" else t.get(lev, ""))
+    # Totals by year, region and nation were summed in the build before the district weeks were masked.
+    t = _table("maternal_deaths_week.csv" if by == "week" else "maternal_deaths_year.csv")
+    t = t[(t.level == lev) & t.year.isin(ys)]
     if pl:
         t = t[t.place.isin(pl)]
     keys = ["year", "place"] + (["week"] if by == "week" else [])
-    # min_count: a year where nothing was recorded stays empty instead of becoming a zero.
-    out = t.groupby(keys)[["deaths_notified", "deaths_investigated"]].sum(min_count=1).reset_index()
+    masks = ["deaths_notified_masked", "deaths_investigated_masked"] if lev == "district" and by == "week" else []
+    out = t[keys + ["deaths_notified", "deaths_investigated"] + masks].copy()
     out.loc[out.year == 2015, "deaths_investigated"] = float("nan")
     out["investigated_pct"] = (100 * out.deaths_investigated / out.deaths_notified).where(out.deaths_notified > 0).round(1)
     cautions = ["Notified deaths: not the true number of maternal deaths. Investigated deaths are not recorded in 2015."]
+    if masks and out[masks].notna().any().any():
+        cautions.append(SMALL_DEATHS)
     if max(ys) > 2021:
         cautions.append("Maternal deaths are on the sheets to 2021 only.")
     if lev == "district" and min(ys) < FIRST_STABLE_DISTRICT_YEAR:

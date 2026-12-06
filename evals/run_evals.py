@@ -13,7 +13,6 @@ A question passes when
 from __future__ import annotations
 
 import argparse
-import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -22,22 +21,12 @@ import pandas as pd
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
-from mdo_agent import tools  # noqa: E402
-
-NUM = re.compile(r"\d{1,3}(?:[ ,.]\d{3})+(?:[.,]\d+)?|\d+(?:[.,]\d+)?")
+from mdo_agent import grounding, tools  # noqa: E402
 
 
 def numbers(text: str) -> list[float]:
-    """Numbers as written in English or French: 3,129,109 / 3 129 109 / 41.4 / 41,4."""
-    out = []
-    for raw in NUM.findall(text.replace(" ", " ").replace(" ", " ")):
-        grouped = re.fullmatch(r"\d{1,3}(?:[ ,.]\d{3})+", raw)
-        if grouped:
-            out.append(float(re.sub(r"[ ,.]", "", raw)))
-        else:
-            head = re.match(r"(\d{1,3}(?:[ ,.]\d{3})+)([.,]\d+)$", raw)
-            out.append(float(re.sub(r"[ ,.]", "", head.group(1)) + "." + head.group(2)[1:]) if head else float(raw.replace(",", ".")))
-    return out
+    """Numbers as written in English or French (3,129,109 / 3 129 109 / 41.4 / 41,4), read as the answers' check reads them."""
+    return [v for _, cands in grounding.numbers(text) for v, _ in cands]
 
 
 def expected(row) -> float | None:
