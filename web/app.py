@@ -3,7 +3,8 @@
 From the repository root, in the mdo-agent environment:
   python web/app.py
 
-It needs ANTHROPIC_API_KEY to answer, and APP_PASSWORD unless MDO_AGENT_ALLOW_UNLOCKED=true on this computer.
+It needs ANTHROPIC_API_KEY to answer (or another provider, see MDO_AGENT_PROVIDER in README.md), and APP_PASSWORD
+unless MDO_AGENT_ALLOW_UNLOCKED=true on this computer.
 It listens on 127.0.0.1 only unless HOST says otherwise, and then always requires the password.
 """
 from __future__ import annotations
@@ -27,7 +28,7 @@ from pydantic import BaseModel
 
 AGENT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(AGENT))
-from mdo_agent import agreement, tools  # noqa: E402
+from mdo_agent import agreement, llm, tools  # noqa: E402
 
 STATIC = Path(__file__).with_name("static")
 COOKIE = "mdo_agent_session"
@@ -46,10 +47,13 @@ class Unlock(BaseModel):
 
 
 def check_startup(host: str, password: str, allow_unlocked: bool) -> None:
-    """A reachable server never runs without a password, nor on real tables without a valid agreement."""
+    """A reachable server never runs without a password, nor on real tables without a valid agreement that allows the
+    configured model provider."""
     try:
         agreement.require(tools.DATA)
-    except agreement.AgreementError as e:
+        settings = llm.settings_from_env(tools.LIMITS["seconds_per_question"])
+        agreement.require_provider(tools.DATA, settings.provider, settings.base_url)
+    except (agreement.AgreementError, llm.ProviderError) as e:
         raise SystemExit(str(e)) from None
     if not password and not (allow_unlocked and host in LOOPBACK):
         raise SystemExit("Set APP_PASSWORD (or, on your own computer only, MDO_AGENT_ALLOW_UNLOCKED=true).")
@@ -138,7 +142,7 @@ def create_app(password: str = "", agent_factory: Callable = default_agent_facto
             info = tools.build_info()
         except FileNotFoundError:
             info = None
-        return {"locked": False, "password_set": bool(password), "has_api_key": bool(os.environ.get("ANTHROPIC_API_KEY")),
+        return {"locked": False, "password_set": bool(password), "has_api_key": has_api_key(),
                 "data": info, "tools": [t.name for t in tools.TOOLS], "limits": tools.LIMITS}
 
     @app.get("/api/regions")
@@ -186,8 +190,19 @@ def create_app(password: str = "", agent_factory: Callable = default_agent_facto
     return app
 
 
+def has_api_key() -> bool:
+    """The key the configured provider needs is set (a local server may need none)."""
+    try:
+        key_env = llm.settings_from_env(tools.LIMITS["seconds_per_question"]).api_key_env
+    except llm.ProviderError:
+        return False
+    return not key_env or bool(os.environ.get(key_env))
+
+
 def friendly_error(e: Exception) -> str:
     name = type(e).__name__
+    if isinstance(e, llm.ProviderError | agreement.AgreementError):
+        return str(e)
     if name == "AuthenticationError" or "authentication" in str(e).lower():
         return "The Anthropic API key is missing or not valid. Set ANTHROPIC_API_KEY and restart."
     if name == "RateLimitError":

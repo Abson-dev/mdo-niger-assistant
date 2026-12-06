@@ -4,3 +4,5 @@ pandas==2.2.2
 numpy==2.2.6
 fastapi==0.115.0
 uvicorn==0.30.6
+# The OpenAI-compatible provider (local model servers); also used by the tests of the web app.
+httpx==0.27.2

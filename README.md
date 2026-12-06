@@ -48,7 +48,7 @@ Everything from the invented system is labelled synthetic, in the tools and in t
 flowchart LR
   A["msf-mdo-niger outputs:<br/>tables and model estimates"] -->|"build_agent_data.py<br/>runs locally"| B["data/<br/>aggregate tables"]
   B --> C["19 read-only tools"]
-  C <--> D["Claude"]
+  C <--> D["Claude<br/>(or a local model)"]
   C -->|"publish_result:<br/>checked by the server"| E["Chart or map, table, CSV,<br/>cautions, sources"]
   D --> E
 ```
@@ -70,7 +70,7 @@ The model chooses which tools to call and which columns and chart type to show. 
 | **Each question is bounded** | 12 tool rounds, 180 seconds and 500 rows, in [`limits.json`](limits.json). |
 | **Access is controlled** | The app listens on this computer only by default and refuses to start on a reachable host without a password. |
 
-**The sources hold no patient records, but sub-national counts (all but deaths from 1 to 4 in a district and a week) are sent to the Anthropic API when a question needs them. Agree this use with the data owners before using the assistant on the real data or sharing it.** Chat history stays in the user's browser and can quote those values.
+**The sources hold no patient records, but sub-national counts (all but deaths from 1 to 4 in a district and a week) are sent to the Anthropic API (or to the model server configured, see [Model provider](#model-provider)) when a question needs them. Agree this use with the data owners before using the assistant on the real data or sharing it.** Chat history stays in the user's browser and can quote those values.
 
 ## Three ways to use it
 
@@ -116,7 +116,7 @@ This needs the project's outputs and the data owners' agreement.
    ```powershell
    setx ANTHROPIC_API_KEY "sk-ant-..."     # Windows, then open a new terminal
    ```
-3. **Agreement record.** Real tables are built and read only while the data-sharing agreement is recorded on this computer, complete and in force. Copy `agreement.local.example.json` to `agreement.local.json` (ignored by Git) and fill it in: the agreement's reference, the data owner, dates, scope, authorised roles, and the SHA-256 of the signed document (`certutil -hashfile signed.pdf SHA256` on Windows), optionally with `signed_copy_path` so the copy is checked too. The build, the tools and the web app refuse real tables without it. When the agreement ends, delete the real tables with `python build_agent_data.py --purge`, and clear the browser's chat history.
+3. **Agreement record.** Real tables are built and read only while the data-sharing agreement is recorded on this computer, complete and in force. Copy `agreement.local.example.json` to `agreement.local.json` (ignored by Git) and fill it in: the agreement's reference, the data owner, dates, scope, authorised roles, and the SHA-256 of the signed document (`certutil -hashfile signed.pdf SHA256` on Windows), optionally with `signed_copy_path` so the copy is checked too, and the model providers it allows (`allowed_model_providers`: `"anthropic"`, `"local"`, or both; an agreement without the list covers the Anthropic API only). The build, the tools and the web app refuse real tables without it, and the agent and the web app refuse to start on real tables with a provider it does not allow. When the agreement ends, delete the real tables with `python build_agent_data.py --purge`, and clear the browser's chat history.
 4. **Project.** Keep [msf-mdo-niger](https://github.com/Abson-dev/msf-mdo-niger) next to this folder as `MDO - Niger`, or set `MDO_NIGER_PROJECT` to its path. Run its pipeline (`rebuild_data.bat`) and, for the model tables, `analysis/run_models.R`.
 5. **Tables** (a few seconds; rerun after any change in the project, in `limits.json` or in this repository's build: the tools refuse tables built under another small-count rule or version of it):
    ```bash
@@ -132,8 +132,12 @@ On a server, always set a password and put HTTPS in front of it: `APP_PASSWORD=.
 | `APP_PASSWORD` | none | Password of the web app |
 | `MDO_AGENT_ALLOW_UNLOCKED` | `false` | No password, on this computer only |
 | `HOST`, `PORT` | `127.0.0.1`, `8020` | Where the web app listens |
-| `MDO_AGENT_MODEL` | `claude-opus-5-5` | Model |
-| `MDO_AGENT_EFFORT` | `high` | `low` to `max`; `medium` costs less and is often enough for look-ups |
+| `MDO_AGENT_PROVIDER` | `anthropic` | `anthropic`, or `openai_compatible` for a model server such as a local one ([below](#model-provider)) |
+| `MDO_AGENT_MODEL` | `claude-opus-5-5` | Model; required with `openai_compatible` |
+| `MDO_AGENT_BASE_URL` | none | Address of the model server, e.g. `http://127.0.0.1:11434/v1`; required with `openai_compatible` |
+| `MDO_AGENT_API_KEY_ENV` | `ANTHROPIC_API_KEY` (none with `openai_compatible`) | The name of the variable that holds the provider's key |
+| `MDO_AGENT_TIMEOUT` | `180` (`seconds_per_question`) | Seconds allowed for one request to the model |
+| `MDO_AGENT_EFFORT` | `high` | Anthropic only: `low` to `max`; `medium` costs less and is often enough for look-ups |
 | `MDO_AGENT_DATA` | `data/` | Folder of the tables |
 | `MDO_AGREEMENT` | `agreement.local.json` | The data-sharing agreement record that real tables need |
 | `MDO_NIGER_PROJECT` | `../MDO - Niger` | The project's folder |
@@ -141,6 +145,15 @@ On a server, always set a password and put HTTPS in front of it: `APP_PASSWORD=.
 The MSF logo is not in this repository. The build copies it from the project when it is there; without it the app runs with no logo.
 
 Each question takes a few tool calls, and the instructions and tool definitions are cached between questions. `ask.py` prints the tokens used; see the [current prices](https://www.anthropic.com/pricing).
+
+### Model provider
+
+The agent reaches the model through a small provider layer ([`llm.py`](mdo_agent/llm.py)), so the provider can change without rewriting the agent. Two are available:
+
+- `anthropic` (default): the Anthropic API, exactly as before.
+- `openai_compatible`: Chat Completions with tools over HTTP, to the address in `MDO_AGENT_BASE_URL`: a model served on the premises by Ollama, the llama.cpp server or vLLM, for example. **No local model has been tested yet; answer quality with one is unknown until the evals are run with it.**
+
+The tool loop is the agent's own and keeps the same limits for every provider: 12 replies of the model per question at most, 180 seconds, 500 rows. With real data, the agreement must allow the provider (`allowed_model_providers` above; a local server is one whose host is this computer or is listed in `local_model_hosts`). [docs/partner-install.md](docs/partner-install.md) says what a partner needs to run everything on its own premises.
 
 ## Test it
 
@@ -183,11 +196,12 @@ Only the evals say how good the model's answers are. A full run makes paid API c
 │   ├── results.py         checks what is published
 │   ├── grounding.py       checks the answer's figures against the tool results
 │   ├── system_prompt.md   the instructions: how to read the data, answer style
+│   ├── llm.py             model providers: Anthropic, or an OpenAI-compatible server
 │   └── agent.py           tool loop, history, token counts
 ├── web/                   FastAPI server and browser client (Vega served locally)
 ├── skill/                 the same tools as a skill for any assistant
 ├── demo/                  the invented system behind the demo and the tests
-├── docs/                  screenshots and the script that makes them
+├── docs/                  partner installation, screenshots and the script that makes them
 ├── tests/, evals/         offline tests; live evals
 └── data/, demo_data/      generated, not versioned
 ```

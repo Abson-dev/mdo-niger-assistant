@@ -15,7 +15,7 @@ Please report a vulnerability, or any surveillance data you find in this reposit
 
 ## What it does not protect
 
-- **Sub-national counts leave the computer.** They are sent to the Anthropic API when a question needs them. Agree this with the data owners first.
+- **Sub-national counts leave the computer.** They are sent to the Anthropic API when a question needs them, or to the model server set by `MDO_AGENT_PROVIDER` and `MDO_AGENT_BASE_URL`. Agree this with the data owners first: on real tables, the agent and the web app start only with a provider the agreement allows (`allowed_model_providers`), and a "local" server must be this computer or a host the agreement lists.
 - **Small case counts can still point to people.** A few cases of a rare disease in a small district, in one week, can identify someone locally. Cases are not masked, because surveillance staff need them: do not publish such cells.
 - **The small-count rule is provisional and covers this tool only.** It awaits the data owners' decision. It holds for what the assistant serves, but another source that gives the same deaths at a coarser level (a published bulletin, a DHIS2 report, the project's own outputs) could still be combined with the district figures outside the tool. Share sub-national figures only under the data owners' agreement.
 - **The browser keeps the conversation.** Chat history, which can quote these values, stays in the browser's local storage: avoid shared computers.
