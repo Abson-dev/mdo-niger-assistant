@@ -162,7 +162,8 @@ def test_weekly_reporting_2024_is_labelled_as_another_measure(rows):
 
 def test_maternal_deaths_never_give_a_ratio(rows):
     t, out = rows(tools.get_maternal_deaths, years="2015-2016")
-    assert "live_births" not in t.columns and pd.isna(t.deaths_investigated.iloc[0]) and t.deaths_investigated.iloc[1] >= 0
+    assert "live_births" not in t.columns and pd.isna(t.deaths_investigated.iloc[0]) and pd.isna(t.deaths_investigated_low.iloc[0])
+    assert t.deaths_investigated_low.iloc[1] >= 0  # 2016: a range, since it includes masked district weeks
     assert "Notified deaths" in out
     for by in ("year", "week"):
         assert "live_births" not in (tools.DATA / f"maternal_deaths_{by}.csv").read_text(encoding="utf-8").splitlines()[0]

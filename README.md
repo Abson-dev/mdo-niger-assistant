@@ -57,10 +57,11 @@ The model chooses which tools to call and which columns and chart type to show. 
 
 | Rule | How it is enforced |
 |---|---|
-| **Numbers come from tools** | The instructions forbid estimating, and each answer lists its tool calls. The server then looks for every figure of the answer in the tool results of the question, at the precision written, and shows under the answer, in the web app and in `ask.py`, those it cannot find. The question is not a source: a figure found only there is shown as "from the question, not checked". This is a warning, not a proof ([`grounding.py`](mdo_agent/grounding.py)). |
+| **Numbers come from tools** | The instructions forbid estimating, and each answer lists its tool calls. The server then looks for every figure of the answer in the tool results of the question, at the precision written, and shows under the answer, in the web app and in `ask.py`, those it cannot find. Only those tool results count: the question, earlier turns and the instructions are not sources, and a figure found only in the question is shown as "from the question, not checked". Years, whole numbers from 0 to 12 (unless followed by % or a count such as deaths or cases) and the unit of a rate are not checked, and the message says how many were left out. This is a warning, not a proof ([`grounding.py`](mdo_agent/grounding.py)). |
 | **2024 is never compared with a full year by accident** | `compare_years` cuts both years to the same week, `through_week` does it for a trend, and the server refuses a line over years that ends on a partial year. |
 | **Cautions cannot be dropped** | Each tool attaches its own: the malaria definition change, districts before 2017, missing years. The server shows the cautions of every table behind the answer under it, once each, whatever the model writes and even if it publishes nothing; `ask.py` prints them too. |
-| **Small death counts are masked** | Deaths from 1 to 4 in a district and a week, maternal deaths included, are replaced in the build by an empty value marked "fewer than 5", so they never reach `data/` or the model. Cases stay visible, and regional and national totals do not change. **The rule is provisional**, pending the data owners' decision; its threshold is in [`limits.json`](limits.json). |
+| **Small death counts are masked** | Deaths from 1 to 4 in a district and a week, maternal deaths included, are replaced in the build by an empty value marked "fewer than 5", so they never reach `data/` or the model. Cases stay visible. **The rule is provisional**, pending the data owners' decision; its threshold and version are in [`limits.json`](limits.json). |
+| **Totals cannot reveal a masked count** | Every total of deaths (a region or the nation in a week, a year, any period, rankings, case fatality, charts) is summed from the masked district weeks ([`masking.py`](mdo_agent/masking.py)). A total that includes masked weeks is shown as a range, from the visible sum plus 1 per masked week to the visible sum plus 4 per masked week, with the number of masked weeks; it is never given exactly. Rankings on deaths use the lowest possible value and mark uncertain orders, and a chart never draws a range as a value. Tables that would give the same deaths at a coarser level do not keep them (DHIS2 deaths by region, death totals in the validation checks, deaths and crude case fatality of `t14_cfr_models`). |
 | **Only listed columns** | Each table may hold only the columns listed in [`mdo_agent/columns.py`](mdo_agent/columns.py). The build refuses a table with any other column, before writing anything, and the tools refuse to read one. |
 | **Missing is not zero** | A district report not received has empty cases, and weekly tables count the reports not received. A year with no data returns "no data", not 0. |
 | **One denominator** | Every rate uses total district population from the measles sheet, as in the project's models. |
@@ -117,7 +118,7 @@ This needs the project's outputs and the data owners' agreement.
    ```
 3. **Agreement record.** Real tables are built and read only while the data-sharing agreement is recorded on this computer, complete and in force. Copy `agreement.local.example.json` to `agreement.local.json` (ignored by Git) and fill it in: the agreement's reference, the data owner, dates, scope, authorised roles, and the SHA-256 of the signed document (`certutil -hashfile signed.pdf SHA256` on Windows), optionally with `signed_copy_path` so the copy is checked too. The build, the tools and the web app refuse real tables without it. When the agreement ends, delete the real tables with `python build_agent_data.py --purge`, and clear the browser's chat history.
 4. **Project.** Keep [msf-mdo-niger](https://github.com/Abson-dev/msf-mdo-niger) next to this folder as `MDO - Niger`, or set `MDO_NIGER_PROJECT` to its path. Run its pipeline (`rebuild_data.bat`) and, for the model tables, `analysis/run_models.R`.
-5. **Tables** (a few seconds; rerun after any change in the project, in `limits.json` or in this repository's build: the tools refuse tables built under another small-count rule):
+5. **Tables** (a few seconds; rerun after any change in the project, in `limits.json` or in this repository's build: the tools refuse tables built under another small-count rule or version of it):
    ```bash
    python build_agent_data.py
    ```
@@ -155,8 +156,8 @@ python evals/run_evals.py                               # asks the model each qu
 | Layer | What it checks | Model? |
 |---|---|---|
 | `tests/test_build.py` | What the build keeps and drops, reports not received, no data can be committed | No |
-| `tests/test_small_counts.py` | Deaths from 1 to 4 by district and week never leave the build, totals unchanged, allowed columns enforced by the build and the tools | No |
-| `tests/test_grounding_and_cautions.py` | The check of the answer's figures (the question is not a source), and the cautions of every tool result reaching the reader, in the web app and `ask.py` | Scripted |
+| `tests/test_small_counts.py` | Deaths from 1 to 4 by district and week never leave the build; every total is built from the masked weeks, as a range where it includes them; no pair of tool results (a place against its parts, a year against its weeks, two overlapping periods) narrows a masked count; allowed columns enforced by the build and the tools | No |
+| `tests/test_grounding_and_cautions.py` | The check of the answer's figures (how numbers are read, what is a source, what is not checked), and the cautions of every tool result reaching the reader, in the web app and `ask.py` | Scripted |
 | `tests/test_tools.py` | Every tool against values recomputed from the tables, including its cautions and error messages | No |
 | `tests/test_publish_and_loop.py` | Chart checks and the agent loop with [scripted replies](tests/scripted_model.py), and the real SDK against a fake API | Scripted |
 | `tests/test_web.py` | Streaming, password, sessions, limits, startup rule | Scripted |
@@ -172,7 +173,7 @@ Only the evals say how good the model's answers are. A full run makes paid API c
 ├── build_agent_data.py    project outputs -> aggregate tables (the only step that reads the project)
 ├── ask.py                 command line: questions to the model
 ├── mdo_cli.py             command line: the tools, no API key
-├── limits.json            limits per question and for the web app, and the small-count threshold
+├── limits.json            limits per question and for the web app, and the small-count rule
 ├── run_web.bat            starts the web app on this computer
 ├── mdo_agent/
 │   ├── catalog.py         disease names, cautions, model tables

@@ -12,5 +12,6 @@
   "unlock_attempts_per_minute": 5,
   "session_hours": 12,
   "mask_deaths_below": 5,
-  "mask_deaths_rule": "Provisional rule, to be validated with the data owners. In a health district (or any unit below the region) and a week, a number of deaths from 1 to mask_deaths_below - 1 is replaced in build_agent_data.py by an empty value marked 'fewer than 5' (with the threshold set here), so it never reaches data/ or the model. Cases stay visible. Regional and national totals are computed before masking and do not change. Rebuild the tables after changing it."
+  "mask_rule_version": 2,
+  "mask_deaths_rule": "Provisional rule, to be validated with the data owners. In a health district (or any unit below the region) and a week, a number of deaths from 1 to mask_deaths_below - 1 is replaced in build_agent_data.py by an empty value marked 'fewer than 5' (with the threshold set here), so it never reaches data/ or the model. Cases stay visible. Every total of deaths (region, nation, year, any period, ranking, case fatality, chart) is summed from the masked district weeks: a total that includes k masked district-weeks is given as a range, from the visible sum + k to the visible sum + k * (mask_deaths_below - 1), never as an exact value. Rebuild the tables after changing it: tables built under another threshold or rule version are refused."
 }

@@ -28,7 +28,7 @@ def scripted(script, answer="Done."):
 ])
 def test_figures_from_the_tools_are_found(answer):
     g = grounding.check(answer, SRC)
-    assert g["ok"] and g["checked"] >= 3 and not g["from_question"], g
+    assert g["ok"] and g["checked"] >= 2 and not g["from_question"], g
 
 
 def test_an_invented_or_recomputed_figure_is_reported():
@@ -48,7 +48,7 @@ def test_names_small_counts_years_and_dates_are_not_checked(answer):
 
 def test_the_question_is_not_a_source():
     g = grounding.check("Yes, there were 987 cases, and 3,129 in Zinder.", SRC, question="Were there 987 cases?")
-    assert g == {"checked": 2, "unverified": [], "from_question": ["987"], "ok": False}
+    assert g == {"checked": 2, "skipped": 0, "unverified": [], "from_question": ["987"], "ok": False}
     # A figure in both the question and the tool results is verified.
     assert grounding.check("Yes, 3,129.", SRC, question="Did Zinder have 3129 cases?")["ok"]
 
@@ -59,7 +59,7 @@ def test_the_agent_checks_its_figures_against_the_tool_results_of_the_question(r
     tools.begin_question()
     a = scripted([[("get_disease_trend", {"disease": "Rougeole", "years": "2019"})]],
                  f"{cases:,} cases in 2019, not 555,555, and 987,654 elsewhere.").ask("Measles in 2019? I read 555,555.")
-    assert a.grounding == {"checked": 3, "unverified": ["987,654"], "from_question": ["555,555"], "ok": False}
+    assert a.grounding == {"checked": 3, "skipped": 1, "unverified": ["987,654"], "from_question": ["555,555"], "ok": False}
 
 
 def test_an_earlier_answer_is_not_a_source():
@@ -74,6 +74,80 @@ def test_no_answer_has_nothing_to_check():
     client = ScriptedClient([])
     client.beta.messages.tool_runner = lambda **kw: iter([])
     assert MdoAgent(client=client).ask("q").grounding["checked"] == 0
+
+
+def test_the_instructions_are_not_a_source():
+    # The instructions count 25 disease series; the model must take a figure from a tool result, not from them.
+    assert "25 disease series" in (tools.AGENT_DIR / "mdo_agent" / "system_prompt.md").read_text(encoding="utf-8")
+    a = scripted([[("list_years", {})]], "The data hold 25 disease series.").ask("How many diseases?")
+    assert a.grounding["unverified"] == ["25"]
+
+
+# ---- How figures are read (input -> verdict) ---------------------------------------------------------------------
+
+def verdict(answer: str, sources: list[str], question: str = "") -> str:
+    g = grounding.check(answer, sources, question)
+    return "found" if g["ok"] and g["checked"] else ("skipped" if g["ok"] else "not found")
+
+
+def values(text: str) -> list[float]:
+    return [cands[0][0] for _, cands in grounding.numbers(text)]
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("45.9pp", [45.9]), ("2.5M", [2.5e6]), ("2.5 M", [2.5e6]), ("1.2bn", [1.2e9]), ("1.2 bn", [1.2e9]), ("12k", [12e3]),
+    ("En 2022 312 décès", [2022, 312]), ("1 234", [1234]), ("12 345 678", [12345678]), ("1,234", [1234]),
+    ("3 129 109 cas", [3129109]), ("41,4", [41.4]), ("1,234.5", [1234.5]), ("15th week, t03, R1, hhh4", []),
+])
+def test_how_numbers_are_read(text, expected):
+    assert values(text) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(("answer", "sources", "expected"), [
+    # Decimals cut before letters, scales with or without a space.
+    ("45.9pp", ["result_id: R1\nchange_pp\n45.9"], "found"),
+    ("2.5M people", ["result_id: R1\npopulation\n2500000"], "found"),
+    ("1.2 bn", ["result_id: R1\nx\n1200000000"], "found"),
+    # A year followed by a count is two numbers, not one grouped number.
+    ("En 2022 312 décès", ["result_id: R1\nyear,deaths\n2022,312"], "found"),
+    ("En 2022 312 décès", ["result_id: R1\nyear,deaths\n2023,2022312"], "not found"),
+    # "12,000" and "4.000" are thousands first; the decimal reading needs a source written with the same decimals.
+    ("12,000", ["result_id: R1\nx\n12.00"], "not found"),
+    ("12,000", ["result_id: R1\nx\n12000"], "found"),
+    ("4.000", ["result_id: R1\nx\n4"], "not found"),
+    ("4.000", ["result_id: R1\nx\n4.000"], "found"),
+    # A grouped number in a source is not split into its groups, and a CSV row is not read as one grouped number.
+    ("255 households", ["There are 17,255 households."], "not found"),
+    ("17,255 households", ["There are 17,255 households."], "found"),
+    ("12,000", ["result_id: R1\na,b\n12,0"], "not found"),
+    # Small whole numbers and years: checked when followed by % or a count noun.
+    ("3 deaths", ["result_id: R1\ndeaths\n41"], "not found"),
+    ("3 décès", ["result_id: R1\ndeaths\n3"], "found"),
+    ("3 régions sur 8", [], "skipped"),
+    ("5%", ["result_id: R1\ncases\n41"], "not found"),
+    ("en 2015", [], "skipped"),
+    ("2 010 ménages", [], "not found"),
+    ("2,015 cases", [], "not found"),
+    ("2015 cases", [], "not found"),
+    # Sign: a negative number needs a negative source; an unsigned one may match by absolute value.
+    ("-3.2", ["result_id: R1\nchange\n3.2"], "not found"),
+    ("−3.2", ["result_id: R1\nchange\n-3.2"], "found"),
+    ("a fall of 3.2 points", ["result_id: R1\nchange\n-3.2"], "found"),
+    ("2017-2023 and COVID-19", ["result_id: R1\nyear\n19"], "found"),
+    # A whole-number percentage matches a percent value or a fraction, not an unrelated count.
+    ("41%", ["result_id: R1\nyear,place,cases,deaths\n2022,Zinder,3129,41"], "not found"),
+    ("41%", ["result_id: R1\nplace,completeness_pct\nZinder,41.2"], "found"),
+    ("41 %", ["result_id: R1\nplace,share\nZinder,0.41"], "found"),
+    # The unit of a rate is not a figure to check.
+    ("12.4 per 100,000", ["result_id: R1\nincidence_per_100k\n12.37"], "found"),
+])
+def test_figure_verdicts(answer, sources, expected):
+    assert verdict(answer, sources) == expected
+
+
+def test_skipped_figures_are_counted():
+    g = grounding.check("En 2022, 3 régions sur 8 ont eu 3 129 cas pour 100 000.", SRC)
+    assert g["ok"] and g["checked"] == 1 and g["skipped"] == 4
 
 
 # ---- The cautions --------------------------------------------------------------------------------------------------

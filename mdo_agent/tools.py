@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 from anthropic import beta_tool
 
-from . import agreement, columns
+from . import agreement, columns, masking
 from . import results as res
 from .catalog import AMBIGUOUS, DISEASES, FIRST_STABLE_DISTRICT_YEAR, MODEL_TABLES, BadInput, caveats_for, norm, resolve_disease
 
@@ -36,11 +36,16 @@ MAX_ROWS = LIMITS["max_rows_to_model"]
 LEVELS = ("national", "region", "district")
 MEASURES = ("incidence_per_100k", "cases", "deaths", "cfr_pct")
 BELOW = int(LIMITS["mask_deaths_below"])
+RULE_VERSION = int(LIMITS["mask_rule_version"])
 MASKED = f"fewer than {BELOW}"
 SMALL_DEATHS = (f"Deaths from 1 to {BELOW - 1} in a district and week are masked: empty, marked '{MASKED}'. This is a provisional "
-                "small-count rule, pending the data owners' decision. Do not try to recover them. Regional and national figures are complete.")
-SMALL_DEATHS_SUMMED = (f"District deaths over several weeks are left empty where one of the weeks holds a masked count (1 to {BELOW - 1} "
-                       "deaths, a provisional small-count rule). Regional and national figures are complete.")
+                "small-count rule, pending the data owners' decision. Do not try to recover them.")
+RANGES = (f"Some death totals here include district-weeks whose deaths are masked (1 to {BELOW - 1} each, a provisional small-count rule), "
+          "so their exact value is not given: where a death count is empty, give its range, <column>_low to <column>_high; "
+          "<column>_masked_cells counts the masked district-weeks it includes. Case fatality has the matching range. "
+          "Totals that include no masked week are exact.")
+# A count given as a range where it includes masked cells, and the rates that follow it.
+RANGED = {"deaths": ["cfr_pct"], "total_deaths": ["cfr_pct"], "deaths_notified": ["investigated_pct"], "deaths_investigated": ["investigated_pct"]}
 
 
 def begin_question(on_event: Callable[[dict], None] | None = None) -> None:
@@ -62,10 +67,11 @@ def _table(name: str) -> pd.DataFrame:
 
 
 def check_build_info(info: dict) -> None:
-    """Tables built before the small-count rule, or under another threshold, may hold small death counts: refuse them."""
-    if info.get("mask_deaths_below") != BELOW:
-        raise FileNotFoundError(f"The tables in {DATA} were not built under the current small-count rule (mask_deaths_below = {BELOW} "
-                                "in limits.json): rebuild them with python build_agent_data.py.")
+    """Tables built before the small-count rule, or under another threshold or version of it, may hold small death counts
+    or totals that give them back: refuse them."""
+    if info.get("mask_deaths_below") != BELOW or info.get("mask_rule_version") != RULE_VERSION:
+        raise FileNotFoundError(f"The tables in {DATA} were not built under the current small-count rule (mask_deaths_below = {BELOW}, "
+                                f"mask_rule_version = {RULE_VERSION} in limits.json): rebuild them with python build_agent_data.py.")
 
 
 @cache
@@ -210,9 +216,40 @@ def _places(level: str, text: str) -> list[str]:
 
 
 def _rates(t: pd.DataFrame) -> pd.DataFrame:
-    t["cfr_pct"] = (100 * t.deaths / t.cases).where(t.cases > 0).round(2)
+    masking.rate(t, "deaths", t.cases, "cfr_pct")
     t["incidence_per_100k"] = (1e5 * t.cases / t.population).round(2)
     return t
+
+
+def _value(row: pd.Series, col: str, fmt: str) -> str:
+    """A figure of a row as text: exact, or its range where it includes masked weeks."""
+    if pd.notna(row.get(col)):
+        return format(row[col], fmt)
+    if pd.isna(row.get(f"{col}_low")):
+        return ""
+    return f"{format(row[f'{col}_low'], fmt)} to {format(row[f'{col}_high'], fmt)} (includes masked weeks)"
+
+
+def _has_ranges(t: pd.DataFrame) -> bool:
+    return any(f"{b}_masked_cells" in t.columns and t[f"{b}_masked_cells"].fillna(0).gt(0).any() for b in RANGED)
+
+
+def _ranges(t: pd.DataFrame) -> tuple[pd.DataFrame, list[str]]:
+    """Keep the range columns of the counts that include masked cells, with the caution that says how to read them;
+    drop them where every value is exact."""
+    keep_rates, drop = set(), []
+    for base, rates in RANGED.items():
+        cells = f"{base}_masked_cells"
+        if cells not in t.columns:
+            continue
+        if t[cells].fillna(0).gt(0).any():
+            keep_rates.update(rates)
+        else:
+            drop += masking.range_columns(base)
+    for rate in {r for rates in RANGED.values() for r in rates} - keep_rates:
+        drop += [f"{rate}_low", f"{rate}_high"]
+    out = t.drop(columns=[c for c in drop if c in t.columns])
+    return out, [RANGES] if _has_ranges(t) else []
 
 
 def _cut_to_week(disease: str, level: str, places: list[str], years: list[int], week: int) -> pd.DataFrame:
@@ -220,15 +257,14 @@ def _cut_to_week(disease: str, level: str, places: list[str], years: list[int], 
     if level == "district":
         w = _table("district_week.csv.gz")
         w = w[(w.disease == disease) & w.year.isin(years) & (w.week <= week)].rename(columns={"district": "place"})
-        w = w.assign(masked=w.deaths_masked.notna())
+        w = masking.bounds(w, ["deaths"], BELOW)
     else:
         w = _table("weekly.csv")
-        w = w[(w.disease == disease) & (w.level == level) & w.year.isin(years) & (w.week <= week)].assign(masked=False)
+        w = w[(w.disease == disease) & (w.level == level) & w.year.isin(years) & (w.week <= week)]
     if places:
         w = w[w.place.isin(places)]
-    got = w.groupby(["year", "place"], as_index=False).agg(cases=("cases", "sum"), deaths=("deaths", "sum"), deaths_masked=("masked", "any"))
-    # A sum over weeks that include a masked count would be a wrong total, and could give the masked value back.
-    got["deaths"] = got.deaths.mask(got.deaths_masked)
+    # Deaths are summed from the masked district weeks: a range wherever a masked week is included (masking.py).
+    got = masking.total(w, ["year", "place"], ["deaths"]).merge(w.groupby(["year", "place"], as_index=False).cases.sum(), on=["year", "place"])
     a = _table("annual.csv")
     pop = a[(a.level == level)][["year", "place", "region", "population"]].drop_duplicates(["year", "place"])
     got = got.merge(pop, how="left", on=["year", "place"])
@@ -240,11 +276,7 @@ def _cut_to_week(disease: str, level: str, places: list[str], years: list[int], 
     return _rates(got)
 
 
-def _summed_caveat(t: pd.DataFrame) -> list[str]:
-    return [SMALL_DEATHS_SUMMED] if "deaths_masked" in t.columns and t.deaths_masked.astype(bool).any() else []
-
-
-ANNUAL_COLS = ["disease", "year", "place", "cases", "deaths", "population", "cfr_pct", "incidence_per_100k", "through_week", "partial_year"]
+ANNUAL_COLS = ["disease", "year", "place", "cases", *columns.DEATHS, "population", *columns.CFR, "incidence_per_100k", "through_week", "partial_year"]
 
 
 # ---- What is in the data -----------------------------------------------------------------------------------
@@ -257,7 +289,8 @@ def list_diseases() -> str:
     call = _log("list_diseases")
     t = _table("disease_summary.csv").copy()
     t.insert(1, "english", t.disease.map(lambda d: DISEASES[d]["en"] if d in DISEASES else ""))
-    return _result(t, call, "Disease series in the data")
+    t, ranges = _ranges(t)
+    return _result(t, call, "Disease series in the data", ranges)
 
 
 @tool
@@ -297,9 +330,9 @@ def get_year_overview(year: int, through_week: int = 0) -> str:
         t = pd.concat(rows, ignore_index=True)
     else:
         t = a[(a.year == year) & (a.level == "national")]
-    t = t[ANNUAL_COLS].sort_values("cases", ascending=False)
+    t, ranges = _ranges(t[ANNUAL_COLS].sort_values("cases", ascending=False))
     t.insert(1, "english", t.disease.map(lambda d: DISEASES[d]["en"] if d in DISEASES else ""))
-    cautions = ["Case fatality rests on notified cases and is unstable on few cases. Confirmed and suspected malaria overlap: do not add them."]
+    cautions = ["Case fatality rests on notified cases and is unstable on few cases. Confirmed and suspected malaria overlap: do not add them.", *ranges]
     if not through_week and _last_weeks()[year] < 52:
         cautions.append(f"Partial year: {year} stops at week {_last_weeks()[year]}.")
     return _result(t, call, f"All diseases, {year}", cautions)
@@ -336,9 +369,8 @@ def get_disease_trend(disease: str, level: str = "national", places: str = "", y
         t = a[(a.disease == dz) & (a.level == lev) & a.year.isin(ys)]
         if pl:
             t = t[t.place.isin(pl)]
-    masked = _summed_caveat(t)
-    t = t[ANNUAL_COLS].sort_values(["place", "year"])
-    cautions = caveats_for(dz, ys, lev, bool(through_week), _last_weeks()) + masked
+    t, ranges = _ranges(t[ANNUAL_COLS].sort_values(["place", "year"]))
+    cautions = caveats_for(dz, ys, lev, bool(through_week), _last_weeks()) + ranges
     if dropped:
         cautions.append("Years before 2017 are left out at district level.")
     return _result(t, call, f"{DISEASES[dz]['en']}: cases and incidence by year", cautions)
@@ -365,7 +397,7 @@ def get_weekly_curve(disease: str, years: str = "", level: str = "national", pla
         t = t[["year", "week", "place", "region", "cases", "deaths", "deaths_masked", "report"]]
     else:
         t = _table("weekly.csv")
-        t = t[(t.disease == dz) & (t.level == lev) & t.year.isin(ys)][["year", "week", "place", "cases", "deaths", "reports_not_received"]]
+        t = t[(t.disease == dz) & (t.level == lev) & t.year.isin(ys)][["year", "week", "place", "cases", *columns.DEATHS, "reports_not_received"]]
     if pl:
         t = t[t.place.isin(pl)]
     if str(weeks).strip():
@@ -374,8 +406,8 @@ def get_weekly_curve(disease: str, years: str = "", level: str = "national", pla
             t = t[t.week.between(int(lo), int(hi or lo))]
         except ValueError as e:
             raise BadInput(f"weeks looks like 1-20; got '{weeks}'.") from e
-    t = t.sort_values(["place", "year", "week"])
-    cautions = caveats_for(dz, ys, lev, False, _last_weeks())
+    t, ranges = _ranges(t.sort_values(["place", "year", "week"]))
+    cautions = caveats_for(dz, ys, lev, False, _last_weeks()) + ranges
     if lev == "district" and t.deaths_masked.notna().any():
         cautions.append(SMALL_DEATHS)
     return _result(t, call, f"{DISEASES[dz]['en']}: weekly cases", cautions)
@@ -384,6 +416,9 @@ def get_weekly_curve(disease: str, years: str = "", level: str = "national", pla
 @tool
 def rank_places(disease: str, year: int, level: str = "region", measure: str = "incidence_per_100k", through_week: int = 0, top: int = 0) -> str:
     """Rank regions or districts for one disease in one year, with the national figure at the head of the result.
+
+    Deaths and case fatality that include masked small counts are ranges: places are ranked on the lowest possible
+    value, and rank_uncertain marks those whose order with a neighbour depends on the masked counts.
 
     Args:
         disease: A disease.
@@ -405,19 +440,32 @@ def rank_places(disease: str, year: int, level: str = "region", measure: str = "
     else:
         t = a[(a.disease == dz) & (a.level == lev) & (a.year == year)]
         n = a[(a.disease == dz) & (a.level == "national") & (a.year == year)]
-    masked = _summed_caveat(t)
-    t = t[["place", "region", "cases", "deaths", "population", "cfr_pct", "incidence_per_100k", "through_week"]].sort_values(measure, ascending=False)
+    # A death count or case fatality that includes masked weeks is ranked on its lowest possible value.
+    key = f"{measure}_low" if measure in ("deaths", "cfr_pct") else measure
+    t = t[["place", "region", "cases", *columns.DEATHS, "population", *columns.CFR, "incidence_per_100k", "through_week"]]
+    t = t.assign(_key=t[key]).sort_values("_key", ascending=False, kind="stable")
     t.insert(0, "rank", range(1, len(t) + 1))
-    t["rank"] = t["rank"].where(t[measure].notna())
+    t["rank"] = t["rank"].where(t._key.notna())
+    if key != measure and _has_ranges(t):
+        lo, hi, ranged = t[f"{measure}_low"].to_numpy(), t[f"{measure}_high"].to_numpy(), t.deaths_masked_cells.gt(0).to_numpy()
+        above = [i > 0 and hi[i] >= lo[i - 1] and (ranged[i] or ranged[i - 1]) for i in range(len(t))]
+        below = [i + 1 < len(t) and hi[i + 1] >= lo[i] and (ranged[i] or ranged[i + 1]) for i in range(len(t))]
+        t.insert(1, "rank_uncertain", [bool(a or b) for a, b in zip(above, below, strict=True)])
+    t = t.drop(columns="_key")
     if top:
         t = t.head(top)
+    t, ranges = _ranges(t)
     head = ""
     if len(n):
         first = n.iloc[0]
-        head = f"# national {year}: cases={first.cases:.0f}, deaths={first.deaths:.0f}, cfr_pct={first.cfr_pct}, incidence_per_100k={first.incidence_per_100k}\n"
-    cautions = caveats_for(dz, [year], lev, bool(through_week), _last_weeks()) + masked
+        head = (f"# national {year}: cases={first.cases:.0f}, deaths={_value(first, 'deaths', '.0f')}, cfr_pct={_value(first, 'cfr_pct', '')}, "
+                f"incidence_per_100k={first.incidence_per_100k}\n")
+    cautions = caveats_for(dz, [year], lev, bool(through_week), _last_weeks()) + ranges
     if measure == "cfr_pct":
         cautions.append("Case fatality on few cases is unstable: read it with the number of cases.")
+    if "rank_uncertain" in t.columns:
+        cautions.append("Places whose deaths include masked weeks are ranked on the lowest possible value; rank_uncertain marks an order "
+                        "that the masked counts could change.")
     return _result(t, call, f"{DISEASES[dz]['en']}, {year}: {measure.replace('_', ' ')} by {lev}", cautions, head)
 
 
@@ -442,7 +490,9 @@ def compare_years(disease: str, year_a: int, year_b: int, level: str = "national
     last = _last_weeks()
     week = min(last[year_a], last[year_b])
     t = _cut_to_week(dz, lev, pl, [year_a, year_b], week)
-    wide = t.pivot(index="place", columns="year", values=["cases", "deaths", "incidence_per_100k"])
+    ranged = _has_ranges(t)
+    values = ["cases", "deaths", *(masking.range_columns("deaths") if ranged else []), "incidence_per_100k"]
+    wide = t.pivot(index="place", columns="year", values=values)
     wide.columns = [f"{name}_{y}" for name, y in wide.columns]
     wide = wide.reset_index()
     if year_a not in set(t.year) or year_b not in set(t.year):
@@ -452,7 +502,7 @@ def compare_years(disease: str, year_a: int, year_b: int, level: str = "national
     ia, ib = wide[f"incidence_per_100k_{year_a}"], wide[f"incidence_per_100k_{year_b}"]
     wide["incidence_change_pct"] = (100 * (ib - ia) / ia).where(ia > 0).round(1)
     wide.insert(1, "weeks_compared", f"1-{week}")
-    cautions = caveats_for(dz, [year_a, year_b], lev, True, last) + _summed_caveat(t)
+    cautions = caveats_for(dz, [year_a, year_b], lev, True, last) + ([RANGES] if ranged else [])
     return _result(wide, call, f"{DISEASES[dz]['en']}: {year_a} vs {year_b}, weeks 1-{week}", cautions)
 
 
@@ -610,17 +660,23 @@ def get_maternal_deaths(years: str = "", level: str = "national", places: str = 
     pl = _places(lev, places)
     if by not in ("year", "week"):
         raise BadInput("by must be year or week.")
-    # Totals by year, region and nation were summed in the build before the district weeks were masked.
+    # Every total was summed in the build from the masked district weeks: a range where it includes masked weeks.
     t = _table("maternal_deaths_week.csv" if by == "week" else "maternal_deaths_year.csv")
     t = t[(t.level == lev) & t.year.isin(ys)]
     if pl:
         t = t[t.place.isin(pl)]
     keys = ["year", "place"] + (["week"] if by == "week" else [])
     masks = ["deaths_notified_masked", "deaths_investigated_masked"] if lev == "district" and by == "week" else []
-    out = t[keys + ["deaths_notified", "deaths_investigated"] + masks].copy()
-    out.loc[out.year == 2015, "deaths_investigated"] = float("nan")
-    out["investigated_pct"] = (100 * out.deaths_investigated / out.deaths_notified).where(out.deaths_notified > 0).round(1)
-    cautions = ["Notified deaths: not the true number of maternal deaths. Investigated deaths are not recorded in 2015."]
+    out = t[keys + columns.MATERNAL + masks].copy()
+    out.loc[out.year == 2015, [c for c in columns.MATERNAL if c.startswith("deaths_investigated")]] = float("nan")
+    out["deaths_investigated_masked_cells"] = out.deaths_investigated_masked_cells.fillna(0).astype(int)
+    # The share investigated: exact where both counts are, otherwise the range that follows from both ranges.
+    exact = out.deaths_notified_masked_cells.eq(0) & out.deaths_investigated_masked_cells.eq(0)
+    out["investigated_pct"] = (100 * out.deaths_investigated / out.deaths_notified).where(exact & (out.deaths_notified > 0)).round(1)
+    out["investigated_pct_low"] = (100 * out.deaths_investigated_low / out.deaths_notified_high).where(out.deaths_notified_high > 0).clip(upper=100).round(1)
+    out["investigated_pct_high"] = (100 * out.deaths_investigated_high / out.deaths_notified_low).where(out.deaths_notified_low > 0).clip(upper=100).round(1)
+    out, ranges = _ranges(out)
+    cautions = ["Notified deaths: not the true number of maternal deaths. Investigated deaths are not recorded in 2015.", *ranges]
     if masks and out[masks].notna().any().any():
         cautions.append(SMALL_DEATHS)
     if max(ys) > 2021:
@@ -635,7 +691,8 @@ def compare_dhis2_2024(disease: str = "", by: str = "disease", region: str = "")
     """The DHIS2 extract for 2024 (weeks 1-37) against the weekly workbook.
 
     by=disease: totals of both sources per disease, weeks in common. by=week: both sources week by week for one disease.
-    by=region: DHIS2 cases and deaths by region for one disease (the workbook comparison is national only).
+    by=region: DHIS2 cases by region for one disease (the workbook comparison is national only). DHIS2 deaths are not
+    given: by region they could give masked district counts back.
 
     Args:
         disease: A disease; required unless by=disease.
@@ -666,7 +723,7 @@ def compare_dhis2_2024(disease: str = "", by: str = "disease", region: str = "")
         if region.strip():
             t = d[d.region.isin(_places("region", region))].sort_values(["region", "week"])
         else:
-            t = d.groupby("region", as_index=False)[["cases", "deaths"]].sum()
+            t = d.groupby("region", as_index=False)[["cases"]].sum()
     return _result(t, call, "DHIS2 and workbook, 2024", cautions)
 
 
@@ -746,6 +803,9 @@ def get_model_result(table: str, term: str = "") -> str:
     cautions = ["Estimates on notified cases, 2017-2024 district panels: associations, not causal effects. Year effects also absorb changes in reporting, testing and definitions."]
     if MODEL_TABLES[name]["topic"] == "forecast":
         cautions.append("A validation on past weeks, not a forecast of the coming weeks.")
+    if name == "t14_cfr_models":
+        cautions.append("Deaths and crude case fatality are not copied into this table under the small-count rule: get_disease_trend gives them, "
+                        "as ranges where they include masked weeks.")
     return _result(t, call, MODEL_TABLES[name]["about"].split(":")[0], cautions)
 
 

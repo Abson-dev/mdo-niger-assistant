@@ -63,7 +63,7 @@ MODEL_TABLES: dict[str, dict] = {
     "t11_forecasts_long": {"topic": "forecast", "about": "Rolling-origin national forecasts, week by week: observed, NB autoregression and harmonic NB with 90% intervals, seasonal naive. h = horizon in weeks. Past validation, not a forecast of the future."},
     "t12_forecast_accuracy": {"topic": "forecast", "about": "Forecast accuracy by disease and horizon: mean absolute error, skill vs seasonal naive, 90% interval coverage."},
     "t13_reporting_logit": {"topic": "reporting", "about": "Mixed logit of a report arriving on time: odds ratios with 95% CI."},
-    "t14_cfr_models": {"topic": "case fatality", "about": "Quasi-binomial case fatality models: district-years, cases, deaths, crude CFR, dispersion, test of regional differences."},
+    "t14_cfr_models": {"topic": "case fatality", "about": "Quasi-binomial case fatality models: district-years, cases, dispersion, test of regional differences. Deaths and crude CFR are not copied (small-count rule)."},
     "t15_cfr_by_region": {"topic": "case fatality", "about": "Adjusted case fatality by region with 95% CI, for meningitis, measles, cholera and diphtheria."},
     "t16_outbreak_alarms": {"topic": "outbreak detection", "about": "Farrington flexible outbreak detection: weeks monitored and alarm weeks by disease and year."},
 }

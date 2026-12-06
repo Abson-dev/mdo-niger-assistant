@@ -2,7 +2,8 @@
 
 A question passes when
   - the answer contains the expected value, if check_call is given. The value comes from running that tool on the
-    current tables, so the eval stays valid after a rebuild. Tolerance: 0.15 for rates, exact for large counts; and
+    current tables, so the eval stays valid after a rebuild. Tolerance: 0.15 for rates, exact for large counts. A death
+    total that includes masked small counts is a range: the eval then expects its low bound (column deaths_*_low); and
   - the answer contains at least one of the must_contain alternatives (|-separated), if given; and
   - the agent called at least one of the must_call tools (|-separated), if given.
 
@@ -26,7 +27,7 @@ from mdo_agent import grounding, tools  # noqa: E402
 
 def numbers(text: str) -> list[float]:
     """Numbers as written in English or French (3,129,109 / 3 129 109 / 41.4 / 41,4), read as the answers' check reads them."""
-    return [v for _, cands in grounding.numbers(text) for v, _ in cands]
+    return [abs(c[0]) for _, cands in grounding.numbers(text) for c in cands]
 
 
 def expected(row) -> float | None:
@@ -43,9 +44,12 @@ def expected(row) -> float | None:
     for cond in filter(None, row.where.split(";")):
         col, value = cond.split("=", 1)
         t = t[t[col].astype(str) == value]
-    if len(t) != 1 or pd.isna(t[row.column].iloc[0]):
-        raise ValueError(f"{row.id}: no single value in {row.column}")
-    return float(t[row.column].iloc[0])
+    # A death total that includes masked weeks is a range: an eval on its low bound (column *_low) falls back to the exact
+    # value when the tool gives one, because then it has no range columns.
+    column = row.column if row.column in t.columns else row.column.removesuffix("_low")
+    if len(t) != 1 or pd.isna(t[column].iloc[0]):
+        raise ValueError(f"{row.id}: no single value in {column}")
+    return float(t[column].iloc[0])
 
 
 def grade(text: str, value: float | None, must: str, must_call: str = "", called: tuple[str, ...] = ()) -> tuple[bool, str]:
