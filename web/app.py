@@ -4,10 +4,10 @@ From the repository root, in the mdo-agent environment:
   python manage_users.py add you@example.org --name "Your Name" --admin     # the first account
   python web/app.py
 
-Every page but the sign-in needs an account, created by the administrator (manage_users.py). The accounts, the daily
-counts and the security log are kept in accounts.sqlite, in a state folder outside the repository (MDO_AGENT_STATE,
-see web/accounts.py). It needs ANTHROPIC_API_KEY to answer (or another provider, see MDO_AGENT_PROVIDER in README.md).
-It listens on 127.0.0.1 unless HOST says otherwise; put HTTPS in front of a server that others reach, and set
+Every page but the sign-in needs an account, created by the administrator (manage_users.py). The accounts, the chats
+of each account, the daily counts and the security log are kept in accounts.sqlite, and the opinions on the answers
+in feedback.jsonl, in a state folder outside the repository (MDO_AGENT_STATE, see web/accounts.py). It needs
+ANTHROPIC_API_KEY to answer (or another provider, see MDO_AGENT_PROVIDER in README.md). It listens on 127.0.0.1 unless HOST says otherwise; put HTTPS in front of a server that others reach, and set
 MDO_AGENT_SECURE_COOKIE=true there.
 """
 from __future__ import annotations
@@ -19,7 +19,9 @@ import sys
 import threading
 import time
 from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
@@ -35,7 +37,7 @@ from mdo_agent import agreement, llm, provenance, results, tools  # noqa: E402
 from mdo_agent.catalog import DISEASES  # noqa: E402
 
 STATIC = Path(__file__).with_name("static")
-# Accounts, daily counts and the security log stay on this computer, never in the repository (accounts.default_state:
+# Accounts, chats, daily counts, feedback and the security log stay on this computer, never in the repository (accounts.default_state:
 # out of OneDrive on Windows).
 STATE = default_state()
 COOKIE = "mdo_agent_session"
@@ -46,7 +48,7 @@ CSP = "; ".join(["default-src 'self'", "script-src 'self'", "style-src 'self' 'u
 
 class Chat(BaseModel):
     question: str
-    history: list[dict] = []
+    chat_id: str | None = None
 
 
 class Login(BaseModel):
@@ -57,6 +59,13 @@ class Login(BaseModel):
 class NewPassword(BaseModel):
     current: str
     new: str
+
+
+class Feedback(BaseModel):
+    chat_id: str
+    turn: int
+    rating: Literal["up", "down"]
+    comment: str = ""
 
 
 # What each table of data/ holds, for the "Years and data" page. Only names, never a value of the data.
@@ -105,17 +114,6 @@ def check_startup(accounts: Accounts) -> None:
         raise SystemExit('No account yet. Create the first one: python manage_users.py add you@example.org --name "Your Name" --admin')
 
 
-def clean_history(history: list[dict]) -> list[dict]:
-    """Keep plain question and answer turns from the browser, within the limits."""
-    lim = tools.LIMITS
-    turns = [{"role": t["role"], "content": t["content"][:lim["max_history_chars"]]} for t in history
-             if t.get("role") in ("user", "assistant") and isinstance(t.get("content"), str) and t["content"]]
-    turns = turns[-lim["max_history_turns"] * 2:]
-    while turns and turns[0]["role"] != "user":
-        turns.pop(0)
-    return turns
-
-
 def default_agent_factory():
     from mdo_agent.agent import MdoAgent
     return MdoAgent()
@@ -125,6 +123,7 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
     app = FastAPI(title="MDO Niger assistant", docs_url=None, redoc_url=None, openapi_url=None)
     state = state or STATE
     accounts = accounts or open_accounts(state)
+    feedback_lock = threading.Lock()
     busy = threading.Semaphore(tools.LIMITS["concurrent_questions"])
     attempts: dict[str, list[float]] = {}
     secure_cookie = os.environ.get("MDO_AGENT_SECURE_COOKIE", "").lower() == "true"
@@ -245,8 +244,8 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
     @app.post("/api/example")
     def example(request: Request):
         """A fixed answer written by the server from the tables: no model, no API key, no cost, and not counted in the
-        daily limit."""
-        user_of(request)
+        daily limit. Kept as a new chat of the account."""
+        u = user_of(request)
         if not busy.acquire(blocking=False):
             raise HTTPException(429, "Another question is running. Try again in a moment.")
         try:
@@ -256,7 +255,48 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
             raise HTTPException(503, "The agent's tables are not built, or not readable: run python build_agent_data.py.") from None
         finally:
             busy.release()
-        return {"turn": turn}
+        turn["at"] = datetime.now(UTC).isoformat(timespec="seconds")
+        return {"chat_id": accounts.add_turn(u, None, turn), "turn": turn}
+
+    # ---- Chats and feedback ------------------------------------------------------------------------------------
+
+    @app.get("/api/chats")
+    def chats(request: Request):
+        return accounts.chats(user_of(request))
+
+    @app.get("/api/chats/{chat_id}")
+    def chat_get(chat_id: str, request: Request):
+        c = accounts.chat(user_of(request), chat_id)
+        if c is None:
+            raise HTTPException(404, "No such chat.")
+        return {"id": c["id"], "title": c["title"], "turns": c["turns"]}
+
+    @app.delete("/api/chats/{chat_id}")
+    def chat_delete(chat_id: str, request: Request):
+        if not accounts.delete_chat(user_of(request), chat_id):
+            raise HTTPException(404, "No such chat.")
+        return {"ok": True}
+
+    @app.post("/api/feedback")
+    def feedback(body: Feedback, request: Request):
+        """An opinion on one answer of the person's own chat, kept on this computer to find weak answers."""
+        u = user_of(request)
+        if len(body.comment) > tools.LIMITS["feedback_comment_chars"]:
+            raise HTTPException(400, f"Keep the comment under {tools.LIMITS['feedback_comment_chars']} characters.")
+        try:
+            turn = accounts.set_feedback(u, body.chat_id, body.turn, body.rating)
+        except AccountError as e:
+            raise HTTPException(404, str(e)) from None
+        # The question and the answer come from the server's copy of the chat, not from the browser.
+        row = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "user": u["email"], "rating": body.rating, "comment": body.comment,
+               "question": turn.get("question"), "answer": turn.get("text"), "example": bool(turn.get("example")),
+               "tool_calls": turn.get("tool_calls"), "grounding": turn.get("grounding"), "caveats": turn.get("caveats"),
+               "provenance": turn.get("provenance")}
+        with feedback_lock:
+            state.mkdir(parents=True, exist_ok=True)
+            with open(state / "feedback.jsonl", "a", encoding="utf-8") as f:
+                f.write(json.dumps(row, ensure_ascii=False, default=str) + "\n")
+        return {"ok": True}
 
     @app.get("/api/regions")
     def regions(request: Request):
@@ -272,23 +312,31 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
         question = body.question.strip()
         if not question or len(question) > tools.LIMITS["max_question_chars"]:
             raise HTTPException(400, f"Ask a question of 1 to {tools.LIMITS['max_question_chars']} characters.")
+        if body.chat_id and accounts.chat(u, body.chat_id) is None:
+            raise HTTPException(404, "No such chat.")
         if not busy.acquire(blocking=False):
             raise HTTPException(429, "Another question is running. Try again in a moment.")
         if refusal := accounts.take_question(u):
             busy.release()
-            raise HTTPException(429, refusal)
+            raise HTTPException(429, refusal + " The example still works.")
         events: queue.Queue = queue.Queue()
 
         def work():
+            turn = {"question": question, "at": datetime.now(UTC).isoformat(timespec="seconds")}
             try:
                 agent = agent_factory()
-                agent.history = clean_history(body.history)
+                # The history comes from the server's copy of the chat, not from the browser.
+                agent.history = accounts.history(u, body.chat_id)
                 a = agent.ask(question, on_event=events.put)
-                events.put({"type": "answer", "text": a.text, "published": a.published, "tool_calls": a.tool_calls, "caveats": a.caveats,
-                            "grounding": a.grounding, "provenance": a.provenance, "input_tokens": a.input_tokens, "output_tokens": a.output_tokens,
-                            "refused": a.refused})
+                turn.update(text=a.text, published=a.published, tool_calls=a.tool_calls, caveats=a.caveats, grounding=a.grounding,
+                            provenance=a.provenance, input_tokens=a.input_tokens, output_tokens=a.output_tokens, refused=a.refused)
+                turn = json.loads(json.dumps(turn, ensure_ascii=False, default=str))
+                chat_id = accounts.add_turn(u, body.chat_id, turn)
+                events.put({"type": "answer", "chat_id": chat_id, **turn})
             except Exception as e:  # shown to the user, without internals
-                events.put({"type": "error", "message": friendly_error(e)})
+                turn["error"] = friendly_error(e)
+                chat_id = accounts.add_turn(u, body.chat_id, turn)
+                events.put({"type": "error", "chat_id": chat_id, "message": turn["error"]})
             finally:
                 busy.release()
                 events.put(None)

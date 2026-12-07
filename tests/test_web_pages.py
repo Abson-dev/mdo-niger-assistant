@@ -1,6 +1,9 @@
-"""The parts of the web app taken from wfp-chad-data-assistant: the fixed example written without a model, and the
-information pages."""
-from webutil import signed_in
+"""The parts of the web app taken from wfp-chad-data-assistant: the fixed example written without a model, the
+information pages and the feedback on the answers."""
+import json
+
+import pytest
+from webutil import scripted, signed_in, sse
 
 from mdo_agent import example, tools
 
@@ -10,7 +13,9 @@ def no_model():
 
 
 def test_the_example_needs_no_model_and_every_figure_is_found(tmp_path):
-    e = signed_in(tmp_path, no_model).post("/api/example").json()["turn"]
+    c = signed_in(tmp_path, no_model)
+    r = c.post("/api/example").json()
+    e = r["turn"]
     assert e["example"] and e["question"].startswith("How do meningitis cases in 2024") and e["text"].startswith("A fixed example")
     assert e["grounding"]["checked"] >= 10 and e["grounding"]["ok"], e["grounding"]
     assert [t["tool"] for t in e["tool_calls"]] == ["get_weekly_curve", "get_disease_trend", "compare_years", "publish_result"]
@@ -19,6 +24,27 @@ def test_the_example_needs_no_model_and_every_figure_is_found(tmp_path):
     assert e["provenance"]["model"].startswith("none") and e["provenance"]["data"]["mode"] == "demo"
     assert "notified cases, not true incidence" in e["text"] and "do not explain" in e["text"]
     assert any("2024 stops at week 43" in c for c in e["caveats"])
+    # Kept as a chat of the account, titled as an example.
+    assert c.get("/api/chats").json()[0]["title"].startswith("Example: ")
+    assert c.get(f"/api/chats/{r['chat_id']}").json()["turns"][0]["example"]
+
+
+def test_the_example_is_not_sent_to_the_model_as_history(tmp_path):
+    seen = []
+
+    def factory():
+        from scripted_model import ScriptedClient
+
+        from mdo_agent.agent import MdoAgent
+
+        seen.append(MdoAgent(client=ScriptedClient([], "ok")))
+        return seen[-1]
+
+    c = signed_in(tmp_path, factory)
+    chat_id = c.post("/api/example").json()["chat_id"]
+    events = sse(c.post("/api/chat/stream", json={"question": "and in Zinder?", "chat_id": chat_id}))
+    assert events[-1]["type"] == "answer" and events[-1]["chat_id"] == chat_id
+    assert [m["content"] for m in seen[-1].client.calls[0]["messages"]] == ["and in Zinder?"]
 
 
 def test_the_example_gives_masked_death_totals_as_ranges():
@@ -108,3 +134,26 @@ def test_the_first_sentence_of_a_tool_description():
 
     assert webapp.first_sentence("Compare two years like for like: both are cut.\n\nGives cases") == "Compare two years like for like: both are cut."
     assert webapp.first_sentence("Weekly cases and deaths for one disease. reports_not_received counts") == "Weekly cases and deaths for one disease."
+
+
+# ---- Feedback ---------------------------------------------------------------------------------------------
+
+def test_feedback_is_kept_with_the_turn_and_on_this_computer(tmp_path):
+    c = signed_in(tmp_path, scripted([[("list_years", {})]], "Ten years."))
+    chat_id = sse(c.post("/api/chat/stream", json={"question": "years?"}))[-1]["chat_id"]
+    r = c.post("/api/feedback", json={"chat_id": chat_id, "turn": 0, "rating": "down", "comment": "Missing the partial year."})
+    assert r.json() == {"ok": True}
+    rows = [json.loads(x) for x in (tmp_path / "feedback.jsonl").read_text(encoding="utf-8").splitlines()]
+    # The question and answer come from the server's copy, not from the browser.
+    assert rows[0]["rating"] == "down" and rows[0]["question"] == "years?" and rows[0]["answer"] == "Ten years."
+    assert rows[0]["user"] == "ana@example.org" and rows[0]["tool_calls"][0]["tool"] == "list_years" and rows[0]["caveats"]
+    assert c.get(f"/api/chats/{chat_id}").json()["turns"][0]["feedback"] == "down"
+
+
+@pytest.mark.parametrize("body", [{"turn": 0, "rating": "maybe"}, {"turn": 0, "rating": "up", "comment": "x" * 1001},
+                                  {"turn": 5, "rating": "up"}])
+def test_feedback_refuses_a_bad_rating_a_long_comment_or_a_missing_turn(tmp_path, body):
+    c = signed_in(tmp_path)
+    chat_id = sse(c.post("/api/chat/stream", json={"question": "q"}))[-1]["chat_id"]
+    assert c.post("/api/feedback", json={"chat_id": chat_id, **body}).status_code in (400, 404, 422)
+    assert not (tmp_path / "feedback.jsonl").exists()

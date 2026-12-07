@@ -12,7 +12,7 @@ How a partner can run the MDO Niger assistant without sending any data outside i
 | `build_agent_data.py` | The same computer | Reads the project's outputs, writes the aggregate tables to `data/` (masked small death counts, allowed columns only) |
 | The assistant (web app or `ask.py`) | The same computer, or a server on the partner's network | Reads `data/` only; sends the question, the instructions and the tool results to the model |
 | The model server | A machine on the partner's network, with a GPU | Receives the question, the instructions and the tool results; keeps nothing if configured so |
-| The browser | Users' computers | The chat history, in local storage |
+| The browser | Users' computers | Nothing: the chats are kept per account by the web app, in its state folder |
 
 With a local model nothing leaves the partner's network: the aggregate tables, the tool results and the answers stay on its machines.
 

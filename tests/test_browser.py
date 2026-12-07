@@ -242,8 +242,45 @@ def test_history_survives_a_reload(page):
     assert page.locator(".history li").count() == 1
     page.reload()
     page.wait_for_selector(".history li")
-    page.locator(".history button").first.click()
+    page.locator(".history li button").first.click()
+    # The chat comes from the server: wait for it before counting.
+    page.locator(".turn").first.wait_for()
     assert page.locator(".turn").count() == 1
+    assert page.evaluate("Object.keys(localStorage).length") == 0
+
+
+def test_chats_come_back_after_signing_in_again_and_can_be_deleted(page):
+    ask(page, "plain")
+    page.click("#sign-out")
+    sign_in(page)
+    page.wait_for_selector(".history li")
+    page.locator(".history li button").first.click()
+    page.locator(".turn").first.wait_for()
+    assert page.locator(".turn").count() == 1
+    page.once("dialog", lambda d: d.accept())
+    page.locator(".history li .delete").first.click()
+    page.wait_for_selector(".history li", state="detached")
+    assert page.locator("#welcome").is_visible() and not page.problems
+
+
+def test_feedback_on_an_answer_and_the_usage_line(page):
+    turn = ask(page, "plain")
+    turn.locator(".feedback .rate").nth(1).click()
+    turn.locator(".feedback textarea").fill("The partial year is missing.")
+    turn.locator(".feedback .small").click()
+    page.locator(".feedback .muted").wait_for()
+    assert "saved" in turn.locator(".feedback").text_content()
+    page.locator("#usage", has_text="Questions today: 1 of").wait_for()
+
+
+def test_the_welcome_page_warns_and_opens_the_example(page):
+    caution = page.locator(".caution").text_content()
+    assert "notified cases" in caution and "not incidence" in caution and "masked" in caution
+    assert page.locator(".welcome-links button").count() == 3
+    assert re.match(r"Questions today: 0 of \d+", page.locator("#usage").text_content())
+    page.locator(".welcome-links [data-open=example]").click()
+    page.locator(".turn .example-tag").wait_for()
+    assert page.locator(".history li").count() == 1
 
 
 def test_the_example_shows_without_a_model(page):

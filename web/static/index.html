@@ -54,6 +54,7 @@
         <button type="button" data-open="how">How it works</button>
         <button type="button" data-open="years">Years and data</button>
       </nav>
+      <p id="usage" class="usage"></p>
       <div class="account">
         <span id="who" class="who"></span>
         <button id="change-open" type="button">Change password</button>
@@ -65,9 +66,15 @@
     <main class="main">
       <div id="banner" class="banner" role="status" hidden></div>
       <section id="welcome" class="welcome">
-        <p id="kicker" class="kicker">Niger, 2015–2024</p>
+        <p id="kicker" class="kicker">Niger, weekly notifiable disease surveillance</p>
         <h1>Ask what the weekly surveillance data show.</h1>
         <p class="lead">A sourced answer, a chart or map, and the table behind it. English or French.</p>
+        <p class="caution">The figures are <strong>notified cases</strong>: people who reached a health facility and were reported, not the number of people who fell ill. They are not incidence, depend on reporting, and stop at the last week reported. <strong>Small death counts are masked</strong>: deaths from 1 to 4 in a district and a week are hidden, and a death total that includes them is given as a range. The tables describe; they do not explain or forecast. Check the sources under each answer.</p>
+        <p class="welcome-links">
+          <button type="button" class="link" data-open="example">See an example (no API key)</button>
+          <button type="button" class="link" data-open="how">How it works</button>
+          <button type="button" class="link" data-open="years">Years and data</button>
+        </p>
         <div id="examples" class="examples"></div>
       </section>
       <section id="info" class="info" hidden>

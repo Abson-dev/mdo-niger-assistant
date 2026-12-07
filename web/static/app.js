@@ -1,18 +1,14 @@
 // Browser client. Text from the model and the data goes through textContent only: nothing it says runs as HTML.
 (function () {
   const $ = (id) => document.getElementById(id);
-  // The chats of this browser, kept apart for each account that signs in on it.
-  let KEY = "mdo-agent-chats";
   const EXAMPLES = [
     ["Like for like", "How does confirmed malaria in 2024 compare with 2023, up to the same week?"],
     ["Map a year", "Which regions had the highest meningitis incidence in 2022? Show a map."],
     ["Seuils OMS", "Quels districts ont dépassé le seuil épidémique de méningite en 2024 ?"],
     ["Is the rise real?", "Has diphtheria really increased since 2017? Give the model estimates with their confidence intervals."],
   ];
+  // chats: the account's chat list from the server; current: the open chat {id, title, turns}.
   let chats = [], current = null, running = false, limits = {};
-
-  function load() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { return []; } }
-  function save() { try { localStorage.setItem(KEY, JSON.stringify(chats.slice(0, 30))); } catch (e) { /* the chat still works without saved history */ } }
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 
   // Small safe renderer: headings, lists, tables, bold and inline code, built as DOM nodes.
@@ -198,7 +194,42 @@
     return out;
   }
 
-  function renderTurn(entry) {
+  // An opinion on the answer: kept with the account on the server, to find weak answers and new evaluation questions.
+  function feedbackBox(entry, index) {
+    const box = el("div", "feedback");
+    if (entry.feedback) { box.append(el("span", "muted", "Thank you: your opinion was saved.")); return box; }
+    if (!current || !current.id) return box;
+    box.append(el("span", "", "Was this answer useful?"));
+    const comment = el("textarea");
+    comment.rows = 2; comment.maxLength = limits.feedback_comment_chars || 1000; comment.hidden = true;
+    comment.placeholder = "Optional: what is wrong or missing?";
+    comment.setAttribute("aria-label", "Your comment");
+    const send = el("button", "small", "Send");
+    send.type = "button"; send.hidden = true;
+    let rating = null;
+    const choose = (r, b) => {
+      rating = r;
+      box.querySelectorAll(".rate").forEach((x) => x.classList.toggle("on", x === b));
+      comment.hidden = false; send.hidden = false; comment.focus();
+    };
+    [["up", "👍 Yes"], ["down", "👎 No"]].forEach(([r, label]) => {
+      const b = el("button", "rate", label);
+      b.type = "button"; b.setAttribute("aria-label", r === "up" ? "Useful" : "Not useful");
+      b.onclick = () => choose(r, b);
+      box.append(b);
+    });
+    send.onclick = async () => {
+      send.disabled = true;
+      const body = { chat_id: current.id, turn: index, rating, comment: comment.value.trim() };
+      const res = await fetch("/api/feedback", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }).catch(() => null);
+      if (res && res.ok) { entry.feedback = rating; box.replaceWith(feedbackBox(entry, index)); }
+      else { send.disabled = false; box.append(el("span", "error", " Not saved, try again.")); }
+    };
+    box.append(comment, send);
+    return box;
+  }
+
+  function renderTurn(entry, index) {
     const turn = el("article", "turn");
     turn.append(el("div", "q", entry.question));
     if (entry.example) turn.append(el("p", "example-tag", "Example · written by the server from the tables, no model"));
@@ -206,7 +237,8 @@
     if (entry.error) a.append(el("p", "error", entry.error));
     else {
       const text = el("div", "answer-text");
-      markdown(text, entry.text || "");
+      if (entry.text) markdown(text, entry.text);
+      else text.append(el("p", "muted no-text", "No text answer from the model."));
       a.append(text);
       const warn = cautions(entry);
       if (warn) a.append(warn);
@@ -228,6 +260,7 @@
       const version = provenanceLine(entry);
       if (version) a.append(version);
       a.append(sources(entry));
+      a.append(feedbackBox(entry, index));
     }
     turn.append(a);
     return turn;
@@ -237,10 +270,13 @@
     const ul = $("history");
     ul.textContent = "";
     chats.forEach((c) => {
-      const li = el("li"), b = el("button", c === current ? "active" : "", c.title);
+      const li = el("li"), b = el("button", current && c.id === current.id ? "active" : "", c.title);
       b.type = "button";
-      b.onclick = () => { if (!running) { current = c; paintAll(); } };
-      li.append(b); ul.append(li);
+      b.onclick = () => openChat(c.id);
+      const del = el("button", "delete", "×");
+      del.type = "button"; del.title = "Delete this chat"; del.setAttribute("aria-label", `Delete the chat ${c.title}`);
+      del.onclick = () => deleteChat(c);
+      li.append(b, del); ul.append(li);
     });
     const n = current ? current.turns.reduce((s, t) => s + (t.tool_calls || []).length, 0) : 0;
     $("tool-count").textContent = n;
@@ -252,18 +288,39 @@
     const thread = $("thread");
     thread.textContent = "";
     $("welcome").hidden = !!(current && current.turns.length);
-    if (current) current.turns.forEach((t) => thread.append(renderTurn(t)));
+    if (current) current.turns.forEach((t, i) => thread.append(renderTurn(t, i)));
     paintSidebar();
     thread.lastElementChild && thread.lastElementChild.scrollIntoView({ block: "start" });
   }
 
+  // The chats are kept with the account on the server; the browser keeps nothing.
+  async function api(path, options) {
+    const res = await fetch(path, options);
+    if (res.status === 401) { boot(); throw new Error("Your session has ended: sign in again."); }
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(j.detail || `The server answered ${res.status}.`);
+    return j;
+  }
+  async function loadChats() { chats = await api("/api/chats").catch(() => []); paintSidebar(); }
+  async function openChat(id) {
+    if (running) return;
+    try { current = await api(`/api/chats/${encodeURIComponent(id)}`); } catch (e) { current = null; }
+    paintAll();
+  }
+  async function deleteChat(c) {
+    if (running || !window.confirm(`Delete the chat "${c.title}"?`)) return;
+    await api(`/api/chats/${encodeURIComponent(c.id)}`, { method: "DELETE" }).catch(() => null);
+    if (current && current.id === c.id) current = null;
+    await loadChats();
+    paintAll();
+  }
+
   async function ask(question) {
     if (running) return;
-    if (!current) { current = { title: question.slice(0, 60), turns: [] }; chats.unshift(current); }
+    if (!current) current = { id: null, title: question.slice(0, 60), turns: [] };
     running = true;
     $("send").disabled = true;
     $("welcome").hidden = true; $("info").hidden = true; $("thread").hidden = false;
-    const history = current.turns.flatMap((t) => (t.error || t.example ? [] : [{ role: "user", content: t.question }, { role: "assistant", content: t.text || "(no text)" }]));
     const live = el("article", "turn");
     live.append(el("div", "q", question));
     const steps = el("ol", "steps");
@@ -272,8 +329,9 @@
     $("thread").append(live);
     live.scrollIntoView({ block: "start" });
     const entry = { question, tool_calls: [] };
+    let answered = false;
     try {
-      const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, history }) });
+      const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, chat_id: current.id }) });
       if (res.status === 401) { boot(); throw new Error("Your session has ended: sign in again."); }
       if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.detail || `The server answered ${res.status}.`); }
       const reader = res.body.getReader(), dec = new TextDecoder();
@@ -288,40 +346,43 @@
           if (!line.startsWith("data: ")) continue;
           const ev = JSON.parse(line.slice(6));
           if (ev.type === "tool") { steps.append(el("li", "", `${ev.tool} ${Object.values(ev.args || {}).join(" · ")}`)); $("tool-count").textContent = Number($("tool-count").textContent) + 1; }
-          if (ev.type === "answer") Object.assign(entry, { text: ev.text, published: ev.published, tool_calls: ev.tool_calls, caveats: ev.caveats, grounding: ev.grounding, provenance: ev.provenance });
-          if (ev.type === "error") entry.error = ev.message;
+          if (ev.type === "answer") { const { type, chat_id, ...turn } = ev; Object.assign(entry, turn); current.id = chat_id; answered = true; }
+          if (ev.type === "error") { entry.error = ev.message; current.id = ev.chat_id; }
         }
       }
-      if (!entry.text && !entry.error) entry.error = "The connection closed before an answer arrived.";
+      // An answer that arrived with no text still has its table and its cautions: only a missing answer is an error.
+      if (!answered && !entry.error) entry.error = "The connection closed before an answer arrived.";
     } catch (e) {
       entry.error = e.message;
     }
     current.turns.push(entry);
-    save();
+    refreshUsage();
     running = false;
     $("send").disabled = false;
     live.remove();
-    $("thread").append(renderTurn(entry));
-    paintSidebar();
+    $("thread").append(renderTurn(entry, current.turns.length - 1));
+    await loadChats();
     $("thread").lastElementChild.scrollIntoView({ block: "start" });
   }
+
+  function showUsage(u) {
+    if (!u) return;
+    const left = Math.max(0, u.per_day - u.today);
+    $("usage").textContent = `Questions today: ${u.today} of ${u.per_day}` + (left ? "" : " · limit reached, the example still works");
+  }
+  function refreshUsage() { fetch("/api/status").then((r) => r.json()).then((s) => showUsage(s.usage)).catch(() => {}); }
 
   // The fixed example: one answer written by the server from the tables, at no cost, kept as a new chat.
   async function showExample() {
     if (running) return;
     running = true;
-    let turn;
     try {
-      const res = await fetch("/api/example", { method: "POST" });
-      if (res.status === 401) { running = false; boot(); return; }
-      const j = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(j.detail || `The server answered ${res.status}.`);
-      turn = j.turn;
+      const j = await api("/api/example", { method: "POST" });
+      current = { id: j.chat_id, title: "Example", turns: [j.turn] };
+      await loadChats();
     } catch (e) {
-      turn = { question: "Example", error: e.message, tool_calls: [] };
+      current = { id: null, title: "Example", turns: [{ question: "Example", error: e.message, tool_calls: [] }] };
     }
-    current = { title: "Example: " + turn.question.slice(0, 51), turns: [turn] };
-    if (!turn.error) { chats.unshift(current); save(); }
     running = false;
     paintAll();
   }
@@ -417,9 +478,6 @@
     show("app");
     limits = status.limits || limits;
     $("who").textContent = `${status.user.name} · ${status.user.email}`;
-    KEY = "mdo-agent-chats:" + status.user.email;
-    chats = load();
-    current = null;
     const logo = $("logo");
     logo.onload = () => { logo.hidden = false; };
     logo.onerror = () => { logo.hidden = true; };
@@ -428,9 +486,9 @@
     const notes = [];
     if (status.data && status.data.synthetic) notes.push("SYNTHETIC DEMO DATA: every value is invented.");
     if (!status.data) notes.push("The agent's tables are not built: run python build_agent_data.py.");
-    if (!status.has_api_key) notes.push("No ANTHROPIC_API_KEY is set: the assistant cannot answer yet.");
+    if (!status.has_api_key) notes.push("No API key is set for the model: the assistant cannot answer yet, but the example works.");
     banner.textContent = notes.join(" "); banner.hidden = !notes.length;
-    if (status.data) $("kicker").textContent = `Niger · ${status.data.first_year}–${status.data.last_year} (week ${status.data.last_week_of_last_year}) · ${status.data.diseases} diseases · ${status.data.districts} districts`;
+    if (status.data) $("kicker").textContent = `Niger · ${status.data.first_year} to ${status.data.last_year} (week ${status.data.last_week_of_last_year}) · ${status.data.diseases} diseases · ${status.data.districts} districts`;
     const box = $("examples");
     box.textContent = "";
     EXAMPLES.forEach(([title, q], i) => {
@@ -440,7 +498,10 @@
       b.onclick = () => { $("question").value = q; ask(q); $("question").value = ""; };
       box.append(b);
     });
+    showUsage(status.usage);
+    current = null;
     paintAll();
+    loadChats();
   }
 
   document.querySelectorAll("[data-open]").forEach((b) => { b.onclick = () => open(b.dataset.open); });
@@ -480,5 +541,7 @@
     else if (status.user.must_change) { limits = status.limits || limits; askNewPassword(true); }
     else start(status);
   }
+  // Chats saved in the browser by earlier versions: they now live with the account on the server.
+  try { Object.keys(localStorage).filter((k) => k.startsWith("mdo-agent-chats")).forEach((k) => localStorage.removeItem(k)); } catch (e) { /* nothing to remove */ }
   boot();
 })();
