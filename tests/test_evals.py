@@ -123,6 +123,31 @@ def g(text, exp, called=(), **row):
     return grading.grade(text, exp, row, tuple(called), TOL)
 
 
+def test_a_change_needs_its_direction_and_no_contradiction(project, expected):
+    from mdo_agent import grounding
+
+    e = expected[0]["q45"].as_dict()
+    a, b = e["change"]["from"], e["change"]["to"]
+    assert e["kind"] == "exact" and [v["value"] for v in e["values"]] == [a, b] and a != b
+    right, wrong = ("rose", "fell") if b > a else ("fell", "rose")
+    source = [f"result_id: R1\nplace,cases_2022,cases_2023\nNiger,{a:g},{b:g}"]
+    for word, ok in ((right, True), (wrong, False)):
+        text = f"Notified measles cases {word} from {a:,.0f} in 2022 to {b:,.0f} in 2023."
+        checked = grounding.check(text, source)
+        assert bool(checked["direction_mismatch"]) is not ok
+        graded = grading.grade(text, e, {}, ("compare_years",), TOL, checked)
+        assert graded["passed"] is ok, graded
+    # The figures without a word of direction do not answer the question.
+    assert not grading.grade(f"{a:,.0f} and {b:,.0f}.", e, {}, (), TOL, grounding.check(f"{a:,.0f} and {b:,.0f}.", source))["passed"]
+
+
+def test_the_new_questions_exercise_the_answer_rules():
+    q = QS.set_index("id")
+    assert "rise or fall" in q.question["q45"] and q.kind["q45"] == "figure"
+    assert "report" in q.must_contain["q46"] and "get_reporting" in q.must_call["q46"]
+    assert "should" in q.question["q47"] and "recommend" in q.must_not_contain["q47"]
+
+
 def test_exact_values_within_their_tolerance():
     assert g("It was 41.4 per 100,000.", ex("exact", [41.5], typ="rate"))["passed"]
     assert g("Il était de 41,4 pour 100 000.", ex("exact", [41.5], typ="rate"))["passed"]

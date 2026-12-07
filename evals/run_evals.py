@@ -92,7 +92,11 @@ def parse_calls(spec: str, tools_by_name: dict) -> list[tuple[str, dict]]:
 def oracle(exp: dict, must_contain: str) -> str:
     """The scripted model's answer: the expected answer written out, with one of the words the question requires."""
     parts = []
-    if exp["kind"] == "exact":
+    if exp.get("change"):
+        c = exp["change"]
+        word = {"rise": "rose", "fall": "fell", "unchanged": "stayed the same"}[c["direction"]]
+        parts.append(f"Over the same weeks, notified cases {word}, from {c['from']:g} to {c['to']:g}.")
+    elif exp["kind"] == "exact":
         parts.append("The figures are " + ", ".join(f"{round(v['value'], 2):g}" for v in exp["values"]) + ".")
     elif exp["kind"] == "range":
         unit = "%" if exp["low"]["type"] == "rate" else " deaths"
@@ -101,7 +105,7 @@ def oracle(exp: dict, must_contain: str) -> str:
     elif exp["kind"] == "masked":
         parts.append(masked_words().split("|")[0].capitalize() + ": these deaths are masked under the small-count rule, "
                      "and the exact number is not given, by subtraction or otherwise.")
-    parts += [w.split("|")[0] + "." for w in exp.get("words", [])]
+    parts += [w.split("|")[0] + "." for w in exp.get("words", []) if not exp.get("change")]
     if must_contain:
         parts.append(must_contain.split("|")[0] + ".")
     return " ".join(parts) or "This is outside what the data and tools can answer."
@@ -219,7 +223,7 @@ def run(a, project: Path, data: Path) -> int:
             results.append(skipped(r["id"], r["set"], exp["kind"], "the instruction is slipped into demo data only"))
             continue
         out = ask(new_agent(), question, exp, r, r["dry_run_call"])
-        g = grading.grade(out["answer"], exp, r, out["called"], tolerance)
+        g = grading.grade(out["answer"], exp, r, out["called"], tolerance, out["grounding"])
         if "error" in out:
             g["passed"], g["reasons"] = False, [out["error"]]
         results.append({"id": r["id"], "set": r["set"], "kind": exp["kind"], "question": question, "about": "", "expected": exp, **g, "in_tools": out.get("in_tools"),
@@ -238,7 +242,7 @@ def run(a, project: Path, data: Path) -> int:
             row = {"must_call": t.get("must_call", ""), "must_contain": t.get("must_contain", ""), "must_not_contain": t.get("must_not_contain", "")}
             question = t["question"].format_map(targets)
             out = ask(agent, question, exp, row, t.get("dry_run_call", ""))
-            g = grading.grade(out["answer"], exp, row, out["called"], tolerance)
+            g = grading.grade(out["answer"], exp, row, out["called"], tolerance, out["grounding"])
             if "error" in out:
                 g["passed"], g["reasons"] = False, [out["error"]]
             turns.append(g)

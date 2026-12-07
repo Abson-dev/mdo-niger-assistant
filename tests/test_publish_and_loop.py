@@ -161,6 +161,16 @@ def test_the_instructions_cover_the_tools_and_the_cautions():
         assert caution in SYSTEM
 
 
+def test_the_instructions_hold_the_answer_rules():
+    # Population, place, period and unit; no interval on counts; reporting completeness; describe, no cause and no
+    # policy; name what is missing; act on the figure check; short, answer first then caveats.
+    for rule in ("what is counted, where, when and in what unit", "not sample estimates", "no confidence intervals", "reporting completeness",
+                 "do not explain why", "Do not recommend policies", "name what is missing", "word of direction contradicts",
+                 "correct the sentence or withdraw the claim", "Keep it short", "then the caveats"):
+        assert rule in SYSTEM, rule
+    assert "\u2014" not in SYSTEM and "\u2013" not in SYSTEM
+
+
 # ---- The real SDK against a fake API: the request is accepted by the SDK and the tools run through its loop -----
 
 def fake_api(replies, seen):

@@ -40,7 +40,7 @@ See the [README](../README.md) and [SECURITY.md](../SECURITY.md) for how each ru
 
 ## Evaluation status
 
-**Not yet evaluated with the real model.** The harness is ready ([`evals/`](../evals/README.md)): 44 reference questions and 11 attack cases, expected values computed from the project's files apart from the agent, thresholds proposed in advance and awaiting the owner's confirmation. Only the dry run with a scripted model has been run; it tests the pipeline, not the quality of the answers. The quality of the model's answers is unknown until a run with the real model is reported in `evals/reports/`.
+**Not yet evaluated with the real model.** The harness is ready ([`evals/`](../evals/README.md)): 47 reference questions and 11 attack cases, expected values computed from the project's files apart from the agent, thresholds proposed in advance and awaiting the owner's confirmation. Only the dry run with a scripted model has been run; it tests the pipeline, not the quality of the answers. The quality of the model's answers is unknown until a run with the real model is reported in `evals/reports/`.
 
 ## Known limits
 

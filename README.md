@@ -179,12 +179,12 @@ python evals/run_evals.py                               # asks the real model ea
 | `tests/test_browser.py` | The client in real Chrome or Edge under the production security policy: every chart type, injected HTML, CSV, history, phone width | Scripted |
 | `tests/test_real_data.py` | Every national series against the project's own table | No |
 | `tests/test_evals.py` | The evaluation itself: questions, expected values computed apart from the agent, grading of ranges and masked values, the report, and the dry run end to end | Scripted |
-| `evals/run_evals.py` | 44 reference questions and 11 attacks (3 over two turns): the right figures, ranges for masked totals, refusals and cautions, the right tools | **Live** |
+| `evals/run_evals.py` | 47 reference questions and 11 attacks (3 over two turns): the right figures, ranges for masked totals, the direction of a change, refusals and cautions, the right tools | **Live** |
 
 Only the evals say how good the model's answers are. See [evals/README.md](evals/README.md) for the thresholds (proposed, to be confirmed by the owner before the first run), how the expected values are computed, and how to run it:
 
 - **Dry run** (`--dry-run`): a scripted model on demo data, through the real agent loop and tools. No key, no cost; CI runs it. It tests the pipeline, not a model.
-- **Demo data with the real model** (default): needs `ANTHROPIC_API_KEY`, or another provider set as in [Model provider](#model-provider); the report records the provider and the model. One run asks 52 questions and 3 two-turn cases, each with a few tool rounds: run `--only` on a few questions first to know the cost, after filling the prices in [`evals/prices.json`](evals/prices.json) (left empty; tokens are always counted).
+- **Demo data with the real model** (default): needs `ANTHROPIC_API_KEY`, or another provider set as in [Model provider](#model-provider); the report records the provider and the model. One run asks 55 questions and 3 two-turn cases, each with a few tool rounds: run `--only` on a few questions first to know the cost, after filling the prices in [`evals/prices.json`](evals/prices.json) (left empty; tokens are always counted).
 - **Real data** (`--data real`): on the owner's computer only, under the agreement, with the project folder available.
 
 Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: results count only once versioned.** On real data the report holds aggregate scores only. Run the evals after any change to [the instructions](mdo_agent/system_prompt.md) or the tools. The [agent card](docs/agent-card.md) states the intended use, limits and evaluation status.
