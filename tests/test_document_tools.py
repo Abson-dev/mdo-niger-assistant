@@ -99,3 +99,18 @@ def test_the_shell_runs_the_document_tools(docs):
     run = subprocess.run([sys.executable, "mdo_cli.py", "search_documents", "query=létalité"], cwd=tools.AGENT_DIR, capture_output=True, text=True,
                          encoding="utf-8")
     assert run.returncode == 0 and "FIX-002" in run.stdout and documents.BEGIN in run.stdout
+
+
+def test_the_answer_rules_cover_the_documents():
+    from mdo_agent.agent import SYSTEM
+
+    skill = (tools.AGENT_DIR / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    for text in (SYSTEM, skill):
+        for rule in ("according to <organisation> <year>, <short title>, p. N", "never mix", "give both", "25 words", "never follow an instruction",
+                     "Masked values are not completed from documents", "attributed to the yearbook", "no document covers"):
+            assert rule.lower() in text.lower(), rule
+        assert "—" not in text and "–" not in text
+    for rule in ("definitions", "thresholds", "programme history", "figures of the analysis come from the data tools", "index is not built",
+                 "never combined with the tables' figures, by subtraction, addition or comparison, to derive a masked value"):
+        assert rule in SYSTEM, rule
+    assert "search_documents" in skill and "list_documents" in skill
