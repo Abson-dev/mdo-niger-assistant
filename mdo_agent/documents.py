@@ -342,8 +342,8 @@ def catalogue(topic: str = "", organisation: str = "", language: str = "", path:
 
 
 def cited(text: str, found: list[dict]) -> list[dict]:
-    """The passages returned to the model, each marked cited when the answer names its page ("p. 12", "page 12") and
-    its year or organisation; one entry per document and page."""
+    """The passages returned to the model, each marked cited when the answer names its page ("p. 12", "page 12"), its
+    year, and its organisation or the start of its title; one entry per document and page."""
     folded = fold(text or "")
     out, seen = [], set()
     for p in found:
@@ -352,6 +352,7 @@ def cited(text: str, found: list[dict]) -> list[dict]:
             continue
         seen.add(key)
         page = re.search(rf"\b(?:p|pp|page|pages)\.?\s*(?:\d+\s*(?:-|,|et|and|to|à)\s*)*{p['page']}\b", folded)
-        who = str(p["year"]) in folded or fold(short_organisation(p["organisation"])) in folded
+        title = " ".join(words(short_title(p["title"]))[:3])
+        who = str(p["year"]) in folded and (fold(short_organisation(p["organisation"])) in folded or (title and title in " ".join(words(text or ""))))
         out.append({k: p[k] for k in ("ref", "doc_id", "title", "organisation", "year", "page", "url", "licence")} | {"cited": bool(page and who)})
     return out
