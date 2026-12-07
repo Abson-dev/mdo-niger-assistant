@@ -1,14 +1,15 @@
 // Browser client. Text from the model and the data goes through textContent only: nothing it says runs as HTML.
 (function () {
   const $ = (id) => document.getElementById(id);
-  const KEY = "mdo-agent-chats";
+  // The chats of this browser, kept apart for each account that signs in on it.
+  let KEY = "mdo-agent-chats";
   const EXAMPLES = [
     ["Like for like", "How does confirmed malaria in 2024 compare with 2023, up to the same week?"],
     ["Map a year", "Which regions had the highest meningitis incidence in 2022? Show a map."],
     ["Seuils OMS", "Quels districts ont dépassé le seuil épidémique de méningite en 2024 ?"],
     ["Is the rise real?", "Has diphtheria really increased since 2017? Give the model estimates with their confidence intervals."],
   ];
-  let chats = load(), current = null, running = false;
+  let chats = [], current = null, running = false, limits = {};
 
   function load() { try { return JSON.parse(localStorage.getItem(KEY)) || []; } catch (e) { return []; } }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(chats.slice(0, 30))); } catch (e) { /* the chat still works without saved history */ } }
@@ -270,6 +271,7 @@
     const entry = { question, tool_calls: [] };
     try {
       const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, history }) });
+      if (res.status === 401) { boot(); throw new Error("Your session has ended: sign in again."); }
       if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.detail || `The server answered ${res.status}.`); }
       const reader = res.body.getReader(), dec = new TextDecoder();
       let buf = "";
@@ -301,9 +303,26 @@
     $("thread").lastElementChild.scrollIntoView({ block: "start" });
   }
 
+  function show(id) { ["lock", "change", "app"].forEach((x) => { $(x).hidden = x !== id; }); }
+
+  // The password form: required while the password is temporary, optional from the side bar.
+  function askNewPassword(required) {
+    show("change");
+    $("change-why").textContent = required ? "Your password is temporary: choose your own to continue." : "Change your password. Your other sessions will end.";
+    $("change-cancel").hidden = required;
+    $("pw-rule").textContent = `At least ${limits.password_min_chars || 10} characters, varied, without your email address.`;
+    ["pw-current", "pw-new", "pw-again"].forEach((x) => { $(x).value = ""; });
+    $("change-error").textContent = "";
+    $("pw-current").focus();
+  }
+
   function start(status) {
-    $("lock").hidden = true;
-    $("app").hidden = false;
+    show("app");
+    limits = status.limits || limits;
+    $("who").textContent = `${status.user.name} · ${status.user.email}`;
+    KEY = "mdo-agent-chats:" + status.user.email;
+    chats = load();
+    current = null;
     const logo = $("logo");
     logo.onload = () => { logo.hidden = false; };
     logo.onerror = () => { logo.hidden = true; };
@@ -332,14 +351,35 @@
   $("new-chat").onclick = () => { if (!running) { current = null; paintAll(); $("question").focus(); } };
   $("lock").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const res = await fetch("/api/unlock", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ password: $("password").value }) });
-    if (res.ok) { $("password").value = ""; boot(); }
-    else { const j = await res.json().catch(() => ({})); $("lock-error").textContent = j.detail || "Could not unlock."; }
+    const res = await fetch("/api/login", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: $("email").value, password: $("password").value }) });
+    $("password").value = "";
+    if (res.ok) { $("lock-error").textContent = ""; boot(); }
+    else { const j = await res.json().catch(() => ({})); $("lock-error").textContent = j.detail || "Could not sign in."; }
   });
+  $("change").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if ($("pw-new").value !== $("pw-again").value) { $("change-error").textContent = "The two new passwords differ."; return; }
+    const res = await fetch("/api/password", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ current: $("pw-current").value, new: $("pw-new").value }) });
+    const j = await res.json().catch(() => ({}));
+    if (res.ok) { ["pw-current", "pw-new", "pw-again"].forEach((x) => { $(x).value = ""; }); boot(); }
+    else $("change-error").textContent = j.detail || "Could not change the password.";
+  });
+  $("change-open").onclick = () => askNewPassword(false);
+  $("change-cancel").onclick = () => show("app");
+  $("sign-out").onclick = async () => {
+    await fetch("/api/logout", { method: "POST" }).catch(() => null);
+    chats = []; current = null;
+    $("thread").textContent = "";
+    boot();
+  };
 
   async function boot() {
-    const status = await fetch("/api/status").then((r) => r.json());
-    if (status.locked) { $("app").hidden = true; $("lock").hidden = false; $("password").focus(); } else start(status);
+    const status = await fetch("/api/status").then((r) => r.json()).catch(() => ({ locked: true }));
+    if (status.locked) { show("lock"); $("email").focus(); }
+    else if (status.user.must_change) { limits = status.limits || limits; askNewPassword(true); }
+    else start(status);
   }
   boot();
 })();

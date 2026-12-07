@@ -17,6 +17,10 @@ for p in (REPO, REPO / "web", REPO / "tests", REPO / "demo", REPO / "evals", REP
     sys.path.insert(0, str(p))
 
 REAL = os.environ.get("MDO_TEST_REAL_DATA") == "1"
+# The web app's accounts, chats and feedback go to a temporary folder, never to the user's state folder.
+_state = Path(tempfile.mkdtemp(prefix="mdo_state_"))
+atexit.register(shutil.rmtree, _state, ignore_errors=True)
+os.environ["MDO_AGENT_STATE"] = str(_state)
 if not REAL:
     # Before any test imports mdo_agent.tools, which reads the data folder when it is imported.
     import make_demo_data

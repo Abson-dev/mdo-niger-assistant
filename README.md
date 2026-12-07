@@ -34,10 +34,11 @@ python mdo_cli.py compare_years disease=measles year_a=2023 year_b=2024
 python mdo_cli.py rank_places disease=meningitis year=2022
 ```
 
-To chat with it, add an [Anthropic API key](https://console.anthropic.com) as `ANTHROPIC_API_KEY` and run:
+To chat with it, add an [Anthropic API key](https://console.anthropic.com) as `ANTHROPIC_API_KEY`, create your account and run:
 
 ```bash
-MDO_AGENT_ALLOW_UNLOCKED=true python web/app.py      # then open http://127.0.0.1:8020
+python manage_users.py add you@example.org --name "Your Name" --admin   # asks for a temporary password
+python web/app.py                                    # then open http://127.0.0.1:8020 and sign in
 ```
 
 Everything from the invented system is labelled synthetic, in the tools and in the web app.
@@ -69,7 +70,7 @@ The model chooses which tools to call and which columns and chart type to show. 
 | **No unsupported ratio** | Expected live births are dropped in the build, so no maternal mortality ratio can be computed from unchecked figures. |
 | **Text from the model cannot run** | The browser inserts it as text; a strict Content-Security-Policy forbids outside scripts, and nothing is loaded from outside the app. |
 | **Each question is bounded** | 12 tool rounds, 180 seconds and 500 rows, in [`limits.json`](limits.json). |
-| **Access is controlled** | The app listens on this computer only by default and refuses to start on a reachable host without a password. |
+| **Access is personal** | Everyone signs in with their own account, created by the administrator with [`manage_users.py`](manage_users.py); nobody signs up. Passwords are hashed (scrypt), a temporary password must be changed at the first sign-in, an account is locked for 15 minutes after 5 failures, sessions are kept hashed on the server in an `httponly`, `samesite=strict` cookie, each account may ask 50 questions a day (300 for all accounts, in [`limits.json`](limits.json)), and sign-ins, failures and changes go to a security log. The app refuses to start without an active account. |
 
 **The sources hold no patient records, but sub-national counts (all but deaths from 1 to 4 in a district and a week) are sent to the Anthropic API (or to the model server configured, see [Model provider](#model-provider)) when a question needs them. Agree this use with the data owners before using the assistant on the real data or sharing it.** Chat history stays in the user's browser and can quote those values.
 
@@ -123,15 +124,20 @@ This needs the project's outputs and the data owners' agreement.
    ```bash
    python build_agent_data.py
    ```
-6. **Start**: `run_web.bat`, or `python web/app.py` with `MDO_AGENT_ALLOW_UNLOCKED=true`.
+6. **Accounts.** The app does not start without an account. Create the first one (administrator); `run_web.bat` asks for it the first time:
+   ```bash
+   python manage_users.py add you@example.org --name "Your Name" --admin
+   ```
+   Add the others the same way, without `--admin`. The temporary password is typed twice and never shown: give it by a separate channel; it must be changed at the first sign-in. `python manage_users.py list`, `reset-password`, `disable`, `enable`, `remove` and `audit` (the security log) manage them. Accounts, chats, daily counts and the security log are kept in `accounts.sqlite`, in the state folder (`MDO_AGENT_STATE`; by default `%LOCALAPPDATA%\mdo-niger-assistant` on Windows, out of OneDrive, else `local/`, ignored by Git), never in the repository.
+7. **Start**: `run_web.bat`, or `python web/app.py`.
 
-On a server, always set a password and put HTTPS in front of it: `APP_PASSWORD=... HOST=0.0.0.0 python web/app.py`.
+On a server, put HTTPS in front of it and mark the cookie secure: `MDO_AGENT_SECURE_COOKIE=true HOST=0.0.0.0 python web/app.py`.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | none | Needed for the model |
-| `APP_PASSWORD` | none | Password of the web app |
-| `MDO_AGENT_ALLOW_UNLOCKED` | `false` | No password, on this computer only |
+| `MDO_AGENT_STATE` | `%LOCALAPPDATA%\mdo-niger-assistant` (Windows), else `local/` | The web app's accounts, chats, feedback and security log |
+| `MDO_AGENT_SECURE_COOKIE` | `false` | `true` behind HTTPS: the session cookie is sent over HTTPS only |
 | `HOST`, `PORT` | `127.0.0.1`, `8020` | Where the web app listens |
 | `MDO_AGENT_PROVIDER` | `anthropic` | `anthropic`, or `openai_compatible` for a model server such as a local one ([below](#model-provider)) |
 | `MDO_AGENT_MODEL` | `claude-opus-5-5` | Model; required with `openai_compatible` |
@@ -175,7 +181,7 @@ python evals/run_evals.py                               # asks the real model ea
 | `tests/test_tools.py` | Every tool against values recomputed from the tables, including its cautions and error messages | No |
 | `tests/test_publish_and_loop.py` | Chart checks and the agent loop with [scripted replies](tests/scripted_model.py), and the real SDK against a fake API | Scripted |
 | `tests/test_provenance.py` | The fingerprint and commit recorded by the build, the period of each table, the provenance under every answer and published table (web app and `ask.py`), and the refusal of a line ending on a partial year for tables without a `partial_year` column | Scripted |
-| `tests/test_web.py` | Streaming, password, sessions, limits, startup rule | Scripted |
+| `tests/test_web.py` | Accounts, sign-in, sessions, temporary passwords, locks, the security log, `manage_users.py`, daily limits, streaming, startup rule | Scripted |
 | `tests/test_browser.py` | The client in real Chrome or Edge under the production security policy: every chart type, injected HTML, CSV, history, phone width | Scripted |
 | `tests/test_real_data.py` | Every national series against the project's own table | No |
 | `tests/test_evals.py` | The evaluation itself: questions, expected values computed apart from the agent, grading of ranges and masked values, the report, and the dry run end to end | Scripted |
@@ -196,7 +202,8 @@ Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: re
 ├── ask.py                 command line: questions to the model
 ├── mdo_cli.py             command line: the tools, no API key
 ├── limits.json            limits per question and for the web app, and the small-count rule
-├── run_web.bat            starts the web app on this computer
+├── run_web.bat            starts the web app on this computer (asks for the first account)
+├── manage_users.py        the web app's accounts: add, list, reset, disable, remove, security log
 ├── mdo_agent/
 │   ├── catalog.py         disease names, cautions, model tables
 │   ├── columns.py         the columns each table may hold

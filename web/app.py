@@ -1,20 +1,20 @@
-"""Web app of the MDO Niger assistant: a browser chat over the agent's read-only tools.
+"""Web app of the MDO Niger assistant: a browser chat over the agent's read-only tools, with individual accounts.
 
 From the repository root, in the mdo-agent environment:
+  python manage_users.py add you@example.org --name "Your Name" --admin     # the first account
   python web/app.py
 
-It needs ANTHROPIC_API_KEY to answer (or another provider, see MDO_AGENT_PROVIDER in README.md), and APP_PASSWORD
-unless MDO_AGENT_ALLOW_UNLOCKED=true on this computer.
-It listens on 127.0.0.1 only unless HOST says otherwise, and then always requires the password.
+Every page but the sign-in needs an account, created by the administrator (manage_users.py). The accounts, the daily
+counts and the security log are kept in accounts.sqlite, in a state folder outside the repository (MDO_AGENT_STATE,
+see web/accounts.py). It needs ANTHROPIC_API_KEY to answer (or another provider, see MDO_AGENT_PROVIDER in README.md).
+It listens on 127.0.0.1 unless HOST says otherwise; put HTTPS in front of a server that others reach, and set
+MDO_AGENT_SECURE_COOKIE=true there.
 """
 from __future__ import annotations
 
-import hashlib
-import hmac
 import json
 import os
 import queue
-import secrets
 import sys
 import threading
 import time
@@ -28,13 +28,19 @@ from pydantic import BaseModel
 
 AGENT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(AGENT))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from accounts import AccountError, Accounts, default_state  # noqa: E402
+
 from mdo_agent import agreement, llm, tools  # noqa: E402
 
 STATIC = Path(__file__).with_name("static")
+# Accounts, daily counts and the security log stay on this computer, never in the repository (accounts.default_state:
+# out of OneDrive on Windows).
+STATE = default_state()
 COOKIE = "mdo_agent_session"
-LOOPBACK = {"127.0.0.1", "localhost", "::1"}
 CSP = "; ".join(["default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data:",
-                 "font-src 'self'", "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'"])
+                 "font-src 'self'", "connect-src 'self'", "object-src 'none'", "base-uri 'none'", "frame-ancestors 'none'",
+                 "form-action 'self'"])
 
 
 class Chat(BaseModel):
@@ -42,21 +48,31 @@ class Chat(BaseModel):
     history: list[dict] = []
 
 
-class Unlock(BaseModel):
+class Login(BaseModel):
+    email: str
     password: str
 
 
-def check_startup(host: str, password: str, allow_unlocked: bool) -> None:
-    """A reachable server never runs without a password, nor on real tables without a valid agreement that allows the
-    configured model provider."""
+class NewPassword(BaseModel):
+    current: str
+    new: str
+
+
+def open_accounts(state: Path | None = None) -> Accounts:
+    return Accounts((state or STATE) / "accounts.sqlite", tools.LIMITS)
+
+
+def check_startup(accounts: Accounts) -> None:
+    """The app never runs without an account to sign in with, nor on real tables without a valid agreement that allows
+    the configured model provider."""
     try:
         agreement.require(tools.DATA)
         settings = llm.settings_from_env(tools.LIMITS["seconds_per_question"])
         agreement.require_provider(tools.DATA, settings.provider, settings.base_url)
     except (agreement.AgreementError, llm.ProviderError) as e:
         raise SystemExit(str(e)) from None
-    if not password and not (allow_unlocked and host in LOOPBACK):
-        raise SystemExit("Set APP_PASSWORD (or, on your own computer only, MDO_AGENT_ALLOW_UNLOCKED=true).")
+    if accounts.count_active() == 0:
+        raise SystemExit('No account yet. Create the first one: python manage_users.py add you@example.org --name "Your Name" --admin')
 
 
 def clean_history(history: list[dict]) -> list[dict]:
@@ -75,22 +91,25 @@ def default_agent_factory():
     return MdoAgent()
 
 
-def create_app(password: str = "", agent_factory: Callable = default_agent_factory) -> FastAPI:
+def create_app(accounts: Accounts | None = None, agent_factory: Callable = default_agent_factory, state: Path | None = None) -> FastAPI:
     app = FastAPI(title="MDO Niger assistant", docs_url=None, redoc_url=None, openapi_url=None)
-    secret = secrets.token_bytes(32)
+    state = state or STATE
+    accounts = accounts or open_accounts(state)
     busy = threading.Semaphore(tools.LIMITS["concurrent_questions"])
     attempts: dict[str, list[float]] = {}
+    secure_cookie = os.environ.get("MDO_AGENT_SECURE_COOKIE", "").lower() == "true"
 
-    def token(expires: int) -> str:
-        sig = hmac.new(secret, str(expires).encode(), hashlib.sha256).hexdigest()
-        return f"{expires}.{sig}"
+    def ip_of(request: Request) -> str:
+        return request.client.host if request.client else "?"
 
-    def unlocked(request: Request) -> bool:
-        if not password:
-            return True
-        raw = request.cookies.get(COOKIE, "")
-        expires = raw.split(".")[0]
-        return expires.isdigit() and int(expires) > time.time() and hmac.compare_digest(raw, token(int(expires)))
+    def user_of(request: Request, allow_must_change: bool = False) -> dict:
+        """The signed-in person, or 401; 403 while a temporary password is not yet changed."""
+        u = accounts.session_user(request.cookies.get(COOKIE, ""))
+        if u is None:
+            raise HTTPException(401, "Sign in first.")
+        if u["must_change"] and not allow_must_change:
+            raise HTTPException(403, "Change your temporary password first.")
+        return u
 
     @app.middleware("http")
     async def security_headers(request: Request, call_next):
@@ -98,6 +117,8 @@ def create_app(password: str = "", agent_factory: Callable = default_agent_facto
         response.headers["Content-Security-Policy"] = CSP
         response.headers["X-Content-Type-Options"] = "nosniff"
         response.headers["Referrer-Policy"] = "no-referrer"
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
         return response
 
     @app.get("/")
@@ -116,39 +137,60 @@ def create_app(password: str = "", agent_factory: Callable = default_agent_facto
     def health():
         return {"ok": True}
 
-    @app.post("/api/unlock")
-    def unlock(body: Unlock, request: Request):
-        ip = request.client.host if request.client else "?"
-        now = time.time()
+    # ---- Sign-in -------------------------------------------------------------------------------------------
+
+    @app.post("/api/login")
+    def login(body: Login, request: Request):
+        ip, now = ip_of(request), time.time()
         for known in [k for k, v in attempts.items() if not v or now - v[-1] >= 60]:
             del attempts[known]
         recent = [t for t in attempts.get(ip, []) if now - t < 60]
-        if len(recent) >= tools.LIMITS["unlock_attempts_per_minute"]:
+        if len(recent) >= tools.LIMITS["login_attempts_per_minute"]:
             raise HTTPException(429, "Too many attempts: wait a minute.")
         attempts[ip] = recent + [now]
-        if not password or not hmac.compare_digest(body.password.encode(), password.encode()):
-            raise HTTPException(401, "Wrong password.")
+        try:
+            token, user = accounts.login(body.email, body.password, ip)
+        except AccountError as e:
+            raise HTTPException(401, str(e)) from None
         hours = tools.LIMITS["session_hours"]
-        response = JSONResponse({"ok": True})
-        response.set_cookie(COOKIE, token(int(now) + hours * 3600), max_age=hours * 3600, httponly=True, samesite="strict",
-                            secure=request.url.scheme == "https")
+        response = JSONResponse({"ok": True, "user": user})
+        response.set_cookie(COOKIE, token, max_age=hours * 3600, httponly=True, samesite="strict",
+                            secure=secure_cookie or request.url.scheme == "https")
         return response
+
+    @app.post("/api/logout")
+    def logout(request: Request):
+        accounts.logout(request.cookies.get(COOKIE, ""))
+        response = JSONResponse({"ok": True})
+        response.delete_cookie(COOKIE)
+        return response
+
+    @app.post("/api/password")
+    def password(body: NewPassword, request: Request):
+        u = user_of(request, allow_must_change=True)
+        try:
+            accounts.change_password(u, request.cookies.get(COOKIE, ""), body.current, body.new)
+        except AccountError as e:
+            raise HTTPException(400, str(e)) from None
+        return {"ok": True}
 
     @app.get("/api/status")
     def status(request: Request):
-        if not unlocked(request):
+        u = accounts.session_user(request.cookies.get(COOKIE, ""))
+        if u is None:
             return {"locked": True}
+        if u["must_change"]:
+            return {"locked": False, "user": u, "limits": {"password_min_chars": tools.LIMITS["password_min_chars"]}}
         try:
             info = tools.build_info()
         except FileNotFoundError:
             info = None
-        return {"locked": False, "password_set": bool(password), "has_api_key": has_api_key(),
-                "data": info, "tools": [t.name for t in tools.TOOLS], "limits": tools.LIMITS}
+        return {"locked": False, "user": u, "has_api_key": has_api_key(), "data": info, "tools": [t.name for t in tools.TOOLS],
+                "limits": tools.LIMITS, "usage": accounts.usage(u)}
 
     @app.get("/api/regions")
     def regions(request: Request):
-        if not unlocked(request):
-            raise HTTPException(401, "Locked.")
+        user_of(request)
         geo = tools.regions_geojson()
         if geo is None:
             raise HTTPException(404, "The region map is not built.")
@@ -156,13 +198,15 @@ def create_app(password: str = "", agent_factory: Callable = default_agent_facto
 
     @app.post("/api/chat/stream")
     def chat(body: Chat, request: Request):
-        if not unlocked(request):
-            raise HTTPException(401, "Locked.")
+        u = user_of(request)
         question = body.question.strip()
         if not question or len(question) > tools.LIMITS["max_question_chars"]:
             raise HTTPException(400, f"Ask a question of 1 to {tools.LIMITS['max_question_chars']} characters.")
         if not busy.acquire(blocking=False):
             raise HTTPException(429, "Another question is running. Try again in a moment.")
+        if refusal := accounts.take_question(u):
+            busy.release()
+            raise HTTPException(429, refusal)
         events: queue.Queue = queue.Queue()
 
         def work():
@@ -218,7 +262,6 @@ def friendly_error(e: Exception) -> str:
 if __name__ == "__main__":
     import uvicorn
 
-    host = os.environ.get("HOST", "127.0.0.1")
-    pw = os.environ.get("APP_PASSWORD", "")
-    check_startup(host, pw, os.environ.get("MDO_AGENT_ALLOW_UNLOCKED", "").lower() == "true")
-    uvicorn.run(create_app(pw), host=host, port=int(os.environ.get("PORT", "8020")))
+    store = open_accounts()
+    check_startup(store)
+    uvicorn.run(create_app(store), host=os.environ.get("HOST", "127.0.0.1"), port=int(os.environ.get("PORT", "8020")))

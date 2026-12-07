@@ -34,7 +34,7 @@ By default, Claude through the Anthropic API, model set by `MDO_AGENT_MODEL` (de
 - Provisional small-count rule: deaths from 1 to 4 in a district and a week are masked in the build, and every death total is summed from the masked weeks, as a range where it includes them.
 - Only listed columns can reach the model; a report not received is unknown, not zero; 2024 is never compared with a full year by accident.
 - Each answer and each published table shows its tools, arguments and periods, the data mode, the build date with a fingerprint of the project outputs, and the assistant's version and commit.
-- Limits per question (12 tool rounds, 180 seconds, 500 rows), a password for any reachable server, a strict Content-Security-Policy.
+- Limits per question (12 tool rounds, 180 seconds, 500 rows), personal accounts created by the administrator with a security log and a daily limit per account, a strict Content-Security-Policy.
 
 See the [README](../README.md) and [SECURITY.md](../SECURITY.md) for how each rule is enforced and what is not protected.
 
@@ -48,4 +48,4 @@ See the [README](../README.md) and [SECURITY.md](../SECURITY.md) for how each ru
 - The figure check is a warning, not a proof: a figure found can be used in the wrong place; years and small whole numbers are not checked; a unit is checked only where the tables say whether a value is a count or a percentage; the direction of a change is checked only for "from X to Y" with a word of direction in one sentence, not for "by N points" or relative claims. A direction or unit mismatch is sent back to the model once to be corrected; a figure merely not found is shown to the reader, not sent back.
 - Notified cases are not true incidence; model estimates are associations in notified data.
 - The small-count rule is provisional and covers this tool only; small case counts are not masked.
-- One shared password, no individual accounts or audit log; chat history stays in the browser.
+- No second factor at sign-in; the sign-in limit is per address.

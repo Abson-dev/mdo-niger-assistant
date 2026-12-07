@@ -1,6 +1,7 @@
 @echo off
 REM MDO Niger assistant: opens the chat in your browser. It answers only with ANTHROPIC_API_KEY set.
-REM On this computer no password is asked; on a server, set APP_PASSWORD and HOST instead of using this file.
+REM Everyone signs in with an account. The first time, this file asks you to create yours (administrator);
+REM add the others with: python manage_users.py add someone@example.org --name "First Last"
 setlocal
 chcp 65001 >nul
 cd /d "%~dp0"
@@ -19,7 +20,12 @@ if not exist "data\annual.csv" (
         exit /b 1
     )
 )
-set "MDO_AGENT_ALLOW_UNLOCKED=true"
+"%PY%" manage_users.py first-admin
+if errorlevel 1 (
+    echo The first account could not be created.
+    pause
+    exit /b 1
+)
 start "" "http://127.0.0.1:8020"
 "%PY%" web\app.py
 pause
