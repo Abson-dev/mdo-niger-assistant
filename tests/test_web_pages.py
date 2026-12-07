@@ -1,4 +1,5 @@
-"""The parts of the web app taken from wfp-chad-data-assistant: the fixed example written without a model."""
+"""The parts of the web app taken from wfp-chad-data-assistant: the fixed example written without a model, and the
+information pages."""
 from webutil import signed_in
 
 from mdo_agent import example, tools
@@ -76,3 +77,34 @@ def test_the_example_waits_for_a_running_question(tmp_path):
     release.set()
     t.join(5)
     assert not tools.PUBLISHED or tools.PUBLISHED[0]["result_id"]
+
+
+# ---- The information pages --------------------------------------------------------------------------------
+
+def test_about_gives_the_data_the_years_the_tables_and_the_tools(tmp_path):
+    a = signed_in(tmp_path).get("/api/about").json()
+    assert a["data"]["last_year"] == 2024 and a["data"]["synthetic"]
+    assert len(a["years"]) == len(tools._table("years.csv")) and {"year", "last_week", "districts", "complete"} <= set(a["years"][0])
+    assert {d["disease"] for d in a["diseases"]} == set(tools._table("disease_summary.csv").disease)
+    assert any(d["english"] == "Meningitis" for d in a["diseases"])
+    # Names and coverage only: no total of a disease on this page.
+    assert not any(k.startswith("total") for d in a["diseases"] for k in d)
+    names = {t["name"] for t in a["tables"]}
+    assert {"annual.csv", "district_week.csv.gz", "years.csv"} <= names and "models/t03_year_irr_long.csv" in names
+    assert all("{small}" not in t["holds"] for t in a["tables"])
+    assert {t["name"] for t in a["tools"]} == {t.name for t in tools.TOOLS} and all(t["does"].endswith(".") for t in a["tools"])
+    assert a["masking"] == {"below": tools.BELOW, "rule_version": tools.RULE_VERSION}
+    assert a["limits"]["questions_per_day_per_user"] > 0 and a["agent"]["version"] == "0.1.0"
+
+
+def test_about_needs_an_account(tmp_path):
+    c = signed_in(tmp_path)
+    c.post("/api/logout")
+    assert c.get("/api/about").status_code == 401
+
+
+def test_the_first_sentence_of_a_tool_description():
+    import app as webapp
+
+    assert webapp.first_sentence("Compare two years like for like: both are cut.\n\nGives cases") == "Compare two years like for like: both are cut."
+    assert webapp.first_sentence("Weekly cases and deaths for one disease. reports_not_received counts") == "Weekly cases and deaths for one disease."

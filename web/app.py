@@ -31,7 +31,8 @@ sys.path.insert(0, str(AGENT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from accounts import AccountError, Accounts, default_state  # noqa: E402
 
-from mdo_agent import agreement, llm, tools  # noqa: E402
+from mdo_agent import agreement, llm, provenance, results, tools  # noqa: E402
+from mdo_agent.catalog import DISEASES  # noqa: E402
 
 STATIC = Path(__file__).with_name("static")
 # Accounts, daily counts and the security log stay on this computer, never in the repository (accounts.default_state:
@@ -56,6 +57,35 @@ class Login(BaseModel):
 class NewPassword(BaseModel):
     current: str
     new: str
+
+
+# What each table of data/ holds, for the "Years and data" page. Only names, never a value of the data.
+TABLES = {
+    "annual.csv": "Cases, deaths, population, case fatality and incidence by disease and year: national, by region and by district.",
+    "weekly.csv": "Cases and deaths by disease and week, national and by region, with the district reports not received.",
+    "district_week.csv.gz": "Cases and deaths by disease, district and week, with the report status; deaths from 1 to {small} are masked.",
+    "disease_summary.csv": "The disease series: years reported, first and last year, totals and peak year.",
+    "years.csv": "The years: last week reported, districts, national population, complete or not.",
+    "places.csv": "The health districts and their regions.",
+    "reporting_grid.csv": "Which district reports were received, and on time, week by week (2015-2023).",
+    "reporting_2024.csv": "Completeness and timeliness of 2024, cumulative.",
+    "maternal_deaths_year.csv": "Maternal deaths notified and investigated by year (2015-2021).",
+    "maternal_deaths_week.csv": "Maternal deaths notified and investigated by week (2015-2021); district counts from 1 to {small} are masked.",
+    "malaria_testing.csv": "Malaria tests, positives and positivity (2015-2020).",
+    "meningitis_week.csv": "Meningitis by district and week, with the WHO alert and epidemic thresholds.",
+    "dhis2_vs_workbook.csv": "The 2024 DHIS2 extract against the workbook, by disease and week.",
+    "dhis2_region_week.csv": "The 2024 DHIS2 cases by region and week.",
+    "dhis2_completeness.csv": "The 2024 DHIS2 completeness by region and week.",
+    "validation_checks.csv": "The parsed data against the totals written in the source files.",
+    "regions.geojson": "The outlines of the 8 regions, for the maps.",
+}
+
+
+def first_sentence(doc: str) -> str:
+    """The first sentence of a tool's description, for the "Years and data" page."""
+    # The SDK splits a docstring's first line from the rest with a blank line, even mid-sentence: join them again.
+    text = " ".join(doc.split())
+    return text.split(". ")[0].rstrip(".") + "."
 
 
 def open_accounts(state: Path | None = None) -> Accounts:
@@ -188,7 +218,29 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
         return {"locked": False, "user": u, "has_api_key": has_api_key(), "data": info, "tools": [t.name for t in tools.TOOLS],
                 "limits": tools.LIMITS, "usage": accounts.usage(u)}
 
-    # ---- The fixed example ----------------------------------------------------------------------------------
+    # ---- Pages and the fixed example ------------------------------------------------------------------------
+
+    @app.get("/api/about")
+    def about(request: Request):
+        """What the "How it works" and "Years and data" pages show: the data version, the years, the diseases, the
+        tables, the tools, the small-count rule and the limits. Names, dates and coverage only: no figure of a disease."""
+        user_of(request)
+        try:
+            info = tools.build_info()
+            years = results.records(tools._table("years.csv"))
+            d = tools._table("disease_summary.csv")[["disease", "first_year", "last_year", "years_reported"]]
+            diseases = [{"disease": r["disease"], "english": DISEASES.get(r["disease"], {}).get("en", ""), **{k: r[k] for k in r if k != "disease"}}
+                        for r in results.records(d)]
+        except (FileNotFoundError, agreement.AgreementError):
+            info, years, diseases = None, [], []
+        small = str(tools.BELOW - 1)
+        tables = [{"name": n, "holds": holds.replace("{small}", small)} for n, holds in TABLES.items() if (tools.DATA / n).exists()]
+        tables += [{"name": f"models/{n}.csv", "holds": "Model estimates copied from the project's analysis."} for n in (info or {}).get("model_tables", [])]
+        described = [{"name": t.name, "does": first_sentence(t.description or "")} for t in tools.TOOLS]
+        return {"data": info, "years": years, "diseases": diseases, "tables": tables, "tools": described, "limits": tools.LIMITS,
+                "masking": {"below": tools.BELOW, "rule_version": tools.RULE_VERSION},
+                "agent": {"version": provenance.assistant_version(), "commit": provenance.assistant_commit()}}
+
 
     @app.post("/api/example")
     def example(request: Request):

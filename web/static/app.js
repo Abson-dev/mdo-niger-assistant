@@ -247,6 +247,8 @@
     $("tool-note").textContent = n ? "In this chat" : "None in this chat";
   }
   function paintAll() {
+    $("info").hidden = true;
+    $("thread").hidden = false;
     const thread = $("thread");
     thread.textContent = "";
     $("welcome").hidden = !!(current && current.turns.length);
@@ -260,7 +262,7 @@
     if (!current) { current = { title: question.slice(0, 60), turns: [] }; chats.unshift(current); }
     running = true;
     $("send").disabled = true;
-    $("welcome").hidden = true;
+    $("welcome").hidden = true; $("info").hidden = true; $("thread").hidden = false;
     const history = current.turns.flatMap((t) => (t.error || t.example ? [] : [{ role: "user", content: t.question }, { role: "assistant", content: t.text || "(no text)" }]));
     const live = el("article", "turn");
     live.append(el("div", "q", question));
@@ -324,8 +326,78 @@
     paintAll();
   }
 
+  // A small table of the information pages, built as DOM nodes.
+  function infoTable(rows, names) {
+    const cols = Object.keys(names).filter((c) => rows.some((r) => c in r));
+    const t = el("table", "md"), head = t.createTHead().insertRow(), tb = t.createTBody();
+    cols.forEach((c) => head.append(el("th", "", names[c])));
+    rows.forEach((r) => { const tr = tb.insertRow(); cols.forEach((c) => { const td = tr.insertCell(); td.textContent = fmt(r[c], c); if (typeof r[c] === "number") td.className = "num"; }); });
+    const wrap = el("div", "table-wrap");
+    wrap.append(t);
+    return wrap;
+  }
+
+  // "How it works" and "Years and data", filled from /api/about.
+  async function showInfo(kind) {
+    if (running) return;
+    const body = $("info-body");
+    body.textContent = "";
+    $("welcome").hidden = true; $("thread").hidden = true; $("info").hidden = false;
+    let about = {};
+    try {
+      const res = await fetch("/api/about");
+      if (res.status === 401) { boot(); return; }
+      about = await res.json();
+    } catch (e) { /* the page still shows its fixed text */ }
+    const data = about.data || {}, lim = about.limits || {}, mask = about.masking || {};
+    if (kind === "how") {
+      body.append($("how-it-works").content.cloneNode(true));
+      const fill = { ...lim, ...data, rule_version: mask.rule_version, below: mask.below, small: mask.below ? mask.below - 1 : undefined };
+      body.querySelectorAll("[data-fill]").forEach((n) => {
+        const v = fill[n.dataset.fill];
+        if (v !== undefined && v !== null) n.textContent = String(v);
+      });
+      return;
+    }
+    body.append(el("h2", "", "Years and data"));
+    body.append(el("p", "", data.built_at
+      ? `${data.first_year} to ${data.last_year} (${data.last_year} to week ${data.last_week_of_last_year}): ${data.diseases} disease series, ${data.regions} regions, ${data.districts} health districts. `
+        + `Tables built ${String(data.built_at).slice(0, 10)} from the project's outputs.`
+      : "The agent's tables are not built: run python build_agent_data.py."));
+    if (data.synthetic) body.append(el("p", "error", "SYNTHETIC DEMO DATA: every value is invented."));
+    const agent = about.agent || {};
+    body.append(el("p", "muted", `Assistant version ${agent.version || "unknown"}, commit ${agent.commit || "unknown"}. `
+      + `Fingerprint of the project's outputs: ${data.source_fingerprint ? String(data.source_fingerprint).slice(0, 12) : "not recorded (rebuild the tables)"}. `
+      + "Each answer and each published table shows these, with the period it covers."));
+    if ((about.years || []).length) {
+      body.append(el("h3", "", "The years"));
+      body.append(infoTable(about.years.map((r) => ({ ...r, complete: r.complete ? "yes" : "no, partial" })),
+        { year: "Year", last_week: "Last week reported", districts: "Districts", population: "Population", complete: "Complete" }));
+      body.append(el("p", "muted", "Compare a partial year with others over the same weeks: the tools cut them for you (compare_years, through_week). Districts are comparable only from 2017."));
+    }
+    if ((about.diseases || []).length) {
+      body.append(el("h3", "", "The diseases"));
+      body.append(infoTable(about.diseases, { disease: "Series", english: "In English", first_year: "First year", last_year: "Last year", years_reported: "Years reported" }));
+    }
+    if ((about.tables || []).length) {
+      body.append(el("h3", "", "The tables the assistant reads"));
+      const ul = el("ul");
+      about.tables.forEach((t) => { const li = el("li"); li.append(el("code", "", t.name), document.createTextNode(" " + t.holds)); ul.append(li); });
+      body.append(ul);
+    }
+    body.append(el("h3", "", "What is masked"));
+    body.append(el("p", "", `Deaths from 1 to ${mask.below ? mask.below - 1 : 4} in a district and a week are masked under a provisional small-count rule (version ${mask.rule_version || "?"}), and every death total that includes them is a range. "How it works" says why.`));
+    body.append(el("h3", "", "The assistant's tools"));
+    const ul = el("ul");
+    (about.tools || []).forEach((t) => { const li = el("li"); li.append(el("code", "", t.name), document.createTextNode(" " + t.does)); ul.append(li); });
+    body.append(ul);
+    body.append(el("h3", "", "Limits"));
+    body.append(el("p", "", `Each question: at most ${lim.max_tool_rounds || 12} tool rounds, ${lim.seconds_per_question || 180} seconds and ${lim.max_rows_shown || 500} rows shown. `
+      + `Each account: ${lim.questions_per_day_per_user || 50} questions a day; all accounts: ${lim.questions_per_day || 300}.`));
+  }
+
   function open(kind) {
-    if (kind === "example") showExample();
+    if (kind === "example") showExample(); else showInfo(kind);
   }
 
   function show(id) { ["lock", "change", "app"].forEach((x) => { $(x).hidden = x !== id; }); }
@@ -372,6 +444,7 @@
   }
 
   document.querySelectorAll("[data-open]").forEach((b) => { b.onclick = () => open(b.dataset.open); });
+  $("info-back").onclick = () => paintAll();
   $("ask").addEventListener("submit", (e) => { e.preventDefault(); const q = $("question").value.trim(); if (q) { $("question").value = ""; ask(q); } });
   $("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask").requestSubmit(); } });
   $("new-chat").onclick = () => { if (!running) { current = null; paintAll(); $("question").focus(); } };

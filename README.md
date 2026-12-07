@@ -82,7 +82,7 @@ The model chooses which tools to call and which columns and chart type to show. 
 | **Command line**: `python ask.py "..."` | `ANTHROPIC_API_KEY` | One question, or interactive |
 | **Skill**: [`skill/SKILL.md`](skill/SKILL.md) with `mdo_cli.py` | An assistant that loads skills, such as Claude Code | The same tools from the assistant you already use |
 
-Anyone can also run the tools directly with `python mdo_cli.py`, with no API key. In the web app, **See an example** shows a complete answer with no API key and at no cost: the server writes it from the tables with the assistant's own tools ([`example.py`](mdo_agent/example.py)), on meningitis cases of the last year week by week against the three years before, cut to the same week, with the death totals that include masked district-weeks given as ranges. It is labelled as an example written by the server, and it does not count against the daily limit.
+Anyone can also run the tools directly with `python mdo_cli.py`, with no API key. In the web app, **See an example** shows a complete answer with no API key and at no cost: the server writes it from the tables with the assistant's own tools ([`example.py`](mdo_agent/example.py)), on meningitis cases of the last year week by week against the three years before, cut to the same week, with the death totals that include masked district-weeks given as ranges. It is labelled as an example written by the server, and it does not count against the daily limit. **How it works** and **Years and data** (from `/api/about`) say what the assistant reads, the years and their last week, the disease series, the tables, the tools with the first sentence of their description, what is masked and why, and the limits.
 
 ## What it can answer
 
@@ -182,7 +182,7 @@ python evals/run_evals.py                               # asks the real model ea
 | `tests/test_publish_and_loop.py` | Chart checks and the agent loop with [scripted replies](tests/scripted_model.py), and the real SDK against a fake API | Scripted |
 | `tests/test_provenance.py` | The fingerprint and commit recorded by the build, the period of each table, the provenance under every answer and published table (web app and `ask.py`), and the refusal of a line ending on a partial year for tables without a `partial_year` column | Scripted |
 | `tests/test_web.py` | Accounts, sign-in, sessions, temporary passwords, locks, the security log, `manage_users.py`, daily limits, streaming, startup rule | Scripted |
-| `tests/test_web_pages.py` | The fixed example (no model, every figure found, masked death totals as ranges, not counted in the daily limit) | No |
+| `tests/test_web_pages.py` | The fixed example (no model, every figure found, masked death totals as ranges, not counted in the daily limit) and the information pages | No |
 | `tests/test_browser.py` | The client in real Chrome or Edge under the production security policy: every chart type, injected HTML, CSV, history, phone width | Scripted |
 | `tests/test_real_data.py` | Every national series against the project's own table | No |
 | `tests/test_evals.py` | The evaluation itself: questions, expected values computed apart from the agent, grading of ranges and masked values, the report, and the dry run end to end | Scripted |

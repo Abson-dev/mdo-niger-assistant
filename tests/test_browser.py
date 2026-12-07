@@ -293,3 +293,20 @@ def test_sign_in_a_temporary_password_and_sign_out(browser):
     assert p.locator(".turn").count() == 0
     context.close()
     server.should_exit = True
+
+
+def test_how_it_works_and_years_pages(page):
+    page.locator(".side-nav [data-open=how]").click()
+    page.locator("#info-body h2").wait_for()
+    assert page.locator("#info-body h2").text_content() == "How it works" and page.locator("#welcome").is_hidden()
+    assert page.locator("#info-body [data-fill=last_week_of_last_year]").text_content() == "43"
+    assert "provisional small-count rule" in page.locator("#info-body").text_content()
+    page.locator(".side-nav [data-open=years]").click()
+    page.locator("#info-body table").first.wait_for()
+    body = page.locator("#info-body").text_content()
+    assert page.locator("#info-body h2").text_content() == "Years and data"
+    assert page.locator("#info-body table").first.locator("tbody tr").count() == 10 and "no, partial" in body
+    assert "compare_years" in body and "district_week.csv.gz" in body and "Assistant version" in body and "SYNTHETIC" in body
+    page.click("#info-back")
+    assert page.locator("#info").is_hidden() and page.locator("#welcome").is_visible()
+    assert not page.problems and not page.outside
