@@ -16,7 +16,7 @@ It is the AI companion of [msf-mdo-niger](https://github.com/Abson-dev/msf-mdo-n
 
 ![Weekly curves on invented data](docs/screenshots/weekly-curves.png)
 
-*Invented data and a scripted reply, as in every screenshot here.*
+*Invented data and a scripted reply (or the server's fixed example), as in every screenshot here: no figure is real. `python docs/make_screenshots.py` takes them again.*
 
 > **Status: tested offline, not yet with the live model.** The tools, the web app, the build and the security rules are tested, and the request format is checked through the real Anthropic SDK against a fake API. The quality of the model's own answers is not known, because no API key has been available. Run [the evals](#test-it) before relying on it.
 
@@ -108,7 +108,7 @@ Anyone can also run the tools directly with `python mdo_cli.py`, with no API key
 | **Reference documents** | `search_documents`, `list_documents` | Quoted passages of WHO guidelines, Niger's yearbooks and articles, with source and page; the catalogue ([below](#reference-documents)) |
 | **The reader** | `publish_result` | The checked table and chart under the answer |
 
-![A region map on invented data](docs/screenshots/region-map.png)
+![Regions ranked by meningitis notified per 100,000, on invented data](docs/screenshots/region-ranking.png)
 
 ![The example written by the server, on invented data](docs/screenshots/example.png)
 
