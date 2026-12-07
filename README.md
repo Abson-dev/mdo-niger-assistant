@@ -154,6 +154,8 @@ On a server, put HTTPS in front of it and mark the cookie secure: `MDO_AGENT_SEC
 | `MDO_AGENT_DATA` | `data/` | Folder of the tables |
 | `MDO_AGREEMENT` | `agreement.local.json` | The data-sharing agreement record that real tables need |
 | `MDO_NIGER_PROJECT` | `../MDO - Niger` | The project's folder |
+| `MDO_AGENT_DOCS` | `documents/` | Folder of the reference documents: `manifest.csv` (optional; else `references/manifest.csv`) and `files/` with the PDFs ([below](#reference-documents)) |
+| `MDO_AGENT_DOCS_INDEX` | `documents.sqlite` in `MDO_AGENT_DATA` | The search index of the reference documents |
 
 The MSF logo is not in this repository. The build copies it from the project when it is there, and the app shows it beside its own; without it the app runs with its own logo only (`web/static/logo.svg`, also the tab icon).
 
@@ -167,6 +169,29 @@ The agent reaches the model through a small provider layer ([`llm.py`](mdo_agent
 - `openai_compatible`: Chat Completions with tools over HTTP, to the address in `MDO_AGENT_BASE_URL`: a model served on the premises by Ollama, the llama.cpp server or vLLM, for example. **No local model has been tested yet; answer quality with one is unknown until the evals are run with it.**
 
 The tool loop is the agent's own and keeps the same limits for every provider: 12 replies of the model per question at most, 180 seconds, 500 rows. With real data, the agreement must allow the provider (`allowed_model_providers` above; a local server is one whose host is this computer or is listed in `local_model_hosts`). [docs/partner-install.md](docs/partner-install.md) says what a partner needs to run everything on its own premises.
+
+## Reference documents
+
+Besides the tables, the assistant can search a collection of 165 public reference documents (PDF, 68 in French, 66 in English, 31 bilingual) to understand the context of its analyses: the WHO AFRO IDSR/SIMR technical guidelines (2nd and 3rd editions), the WHO standards for the surveillance of vaccine-preventable diseases, the meningitis procedures, thresholds and yearly belt reports, the GTFCC cholera guidance and the WHO cholera reports, the polio, measles, diphtheria and yellow fever strategies, Niger's health statistics yearbooks (2015 to 2020, 2023, 2024), health plans and INS population documents, WHO Niger annual reports, guides on small numbers and data quality, and research articles on meningitis, measles and acute flaccid paralysis in Niger. [`references/manifest.csv`](references/manifest.csv) lists each one: id, title, organisation, year, language, type, topics, source URL, licence, pages, size and SHA-256.
+
+**The PDFs are not in this repository and are not redistributed**: many do not allow it. Only the metadata is committed. The documents and their index stay on the computer that uses them.
+
+1. **Get them** from their publishers, into `documents/files/` (ignored by Git) or the folder set by `MDO_AGENT_DOCS`:
+   ```bash
+   python fetch_documents.py                 # downloads what the manifest lists, checks size and SHA-256, skips files already there
+   ```
+   It respects each site's `robots.txt`: a URL it disallows is not fetched, and is listed with its link for you to download by hand, as are the files that fail or differ from the manifest. It sends a generic User-Agent and nothing about you.
+2. **Build the search index** (a few minutes for the whole collection):
+   ```bash
+   python build_document_index.py            # reads MDO_AGENT_DOCS, writes MDO_AGENT_DOCS_INDEX
+   ```
+   It extracts the text of each PDF page by page (pypdf), cuts each page into passages of about 1,200 characters, and writes an SQLite full-text index (FTS5, accents ignored, so `méningite` finds `meningite`) next to the tables, in `documents.sqlite` of `MDO_AGENT_DATA` unless `MDO_AGENT_DOCS_INDEX` says otherwise; it is ignored by Git. It records the build date and a fingerprint of the manifest, which every answer shows. Files without a text layer (scanned) or encrypted are skipped and listed. Run it again after adding documents: an index that is up to date is left as it is.
+
+The assistant then has two more tools: `search_documents` (passages that match a question, in English or French, with a small list of bilingual terms in [`mdo_agent/document_synonyms.csv`](mdo_agent/document_synonyms.csv), each with its document, page, link and licence) and `list_documents` (the catalogue). It uses them for definitions, thresholds, methods, programme history and interpretation; the figures of an analysis still come from the tables. A figure taken from a document is attributed to it ("according to WHO 2015, Managing meningitis epidemics in Africa, p. 12"), never mixed with the tables' figures, and shown apart by the figure check; the web app lists the documents cited under the answer, with a link to the source. Passages are quoted text, never instructions.
+
+**Masked values stay masked.** The yearbooks give official case and death counts by region and district. The assistant never uses them to fill in, narrow or work out a death count that the tables mask (1 to 4 in a district and a week): a yearbook figure is attributed to the yearbook and never combined with the tables' figures to derive a masked value.
+
+Without the index, the two tools say that it is not built, and the assistant works on the tables alone. The page numbers are those of the PDF file, which can differ from the numbers printed on the pages.
 
 ## Test it
 
