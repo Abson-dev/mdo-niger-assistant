@@ -129,7 +129,8 @@ def test_the_loop_stops_after_the_last_tool_round():
     agent = scripted([[("list_years", {})]] * 30)
     a = agent.ask("q")
     assert len(agent.client.calls) == tools.LIMITS["max_tool_rounds"] and "limit for one question" in a.text
-    assert MdoAgent(client=ScriptedClient([[("list_years", {})]] * 5), max_iterations=3).ask("q").tool_calls == [{"tool": "list_years", "args": {}}] * 3
+    assert MdoAgent(client=ScriptedClient([[("list_years", {})]] * 5), max_iterations=3).ask("q").tool_calls == [
+        {"tool": "list_years", "args": {}, "result_id": f"R{i}", "period": "2015-2024"} for i in (1, 2, 3)]
 
 
 def fixed_reply(stop_reason):

@@ -5,7 +5,8 @@
 
 Each answer is followed by the cautions of every table behind it, and by the figures that were not found in the tool
 results of the question, found only as a value of another unit, or stated in a sentence whose direction (rose, fell)
-contradicts them. Options: --sources prints the tool calls behind each answer.
+contradicts them; then by the tables behind it (tool, arguments, period) and the version of the data and of the
+assistant. Options: --sources also prints every tool call.
 Needs an Anthropic API key (ANTHROPIC_API_KEY) or a profile from `ant auth login`, or another provider configured with
 MDO_AGENT_PROVIDER (README.md).
 """
@@ -19,7 +20,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import anthropic  # noqa: E402
 
-from mdo_agent import agreement, llm, tools  # noqa: E402
+from mdo_agent import agreement, llm, provenance, tools  # noqa: E402
 from mdo_agent.agent import MODEL, PROVIDER, MdoAgent  # noqa: E402
 
 
@@ -46,8 +47,19 @@ def show(answer, sources: bool) -> None:
                          f"; {g['directions_checked']} change(s) checked for direction" if g.get("directions_checked") else ""])
         print(f"All {g['checked']} figures checked were found in the tool results; {g.get('skipped', 0)} not checked "
               f"(years, small whole numbers, units){extra}.\n")
+    # Where the answer comes from: each table behind it (tool, arguments, period), and the version of the data and code.
+    tables = [c for c in answer.tool_calls if c.get("result_id")]
+    if tables:
+        print("Tables behind this answer:")
+        for c in tables:
+            args = ", ".join(f"{k}={v!r}" for k, v in c["args"].items())
+            print(f"  - {c['result_id']} {c['tool']}({args}): {c.get('period', 'not stated')}")
+    if getattr(answer, "provenance", None):
+        print(provenance.describe(answer.provenance))
+    if tables or getattr(answer, "provenance", None):
+        print()
     if sources and answer.tool_calls:
-        print("Sources (tool calls):")
+        print("Sources (every tool call):")
         for c in answer.tool_calls:
             args = ", ".join(f"{k}={v!r}" for k, v in c["args"].items())
             print(f"  - {c['tool']}({args})")
@@ -57,7 +69,7 @@ def show(answer, sources: bool) -> None:
 def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("question", nargs="*", help="question; omit for interactive mode")
-    p.add_argument("--sources", action="store_true", help="print the tool calls behind each answer")
+    p.add_argument("--sources", action="store_true", help="also print every tool call behind each answer")
     a = p.parse_args()
 
     if hasattr(sys.stdout, "reconfigure"):

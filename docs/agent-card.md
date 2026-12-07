@@ -33,6 +33,7 @@ By default, Claude through the Anthropic API, model set by `MDO_AGENT_MODEL` (de
 - Cautions attached by the tools and shown under every answer whatever the model writes.
 - Provisional small-count rule: deaths from 1 to 4 in a district and a week are masked in the build, and every death total is summed from the masked weeks, as a range where it includes them.
 - Only listed columns can reach the model; a report not received is unknown, not zero; 2024 is never compared with a full year by accident.
+- Each answer and each published table shows its tools, arguments and periods, the data mode, the build date with a fingerprint of the project outputs, and the assistant's version and commit.
 - Limits per question (12 tool rounds, 180 seconds, 500 rows), a password for any reachable server, a strict Content-Security-Policy.
 
 See the [README](../README.md) and [SECURITY.md](../SECURITY.md) for how each rule is enforced and what is not protected.

@@ -1,5 +1,6 @@
 """The browser client in a real browser, under the production Content-Security-Policy, with scripted model replies.
 Skipped when Playwright or a browser is not available."""
+import re
 import socket
 import threading
 import time
@@ -187,6 +188,16 @@ def test_table_filter_sort_and_csv(page):
     assert d.value.suggested_filename.endswith(".csv")
     text = Path(d.value.path()).read_text(encoding="utf-8-sig")
     assert text.count("\n") == 1 and "Méningite" in text
+
+
+def test_every_answer_and_published_table_shows_where_it_comes_from(page):
+    turn = ask(page, "trend")
+    under_table = turn.locator(".result .provenance").text_content()
+    assert "Source: R1 get_disease_trend" in under_table and "2019-2022" in under_table and "Data: demo tables (synthetic)" in under_table
+    under_answer = turn.locator(".a > .provenance").text_content()
+    assert re.search(r"project outputs [0-9a-f]{12}", under_answer) and "Assistant 0.1.0, commit " in under_answer
+    turn.locator(".sources summary").click()
+    assert "(2019-2022)" in turn.locator(".sources").text_content()
 
 
 def test_sources_list_the_tool_calls(page):

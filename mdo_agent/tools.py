@@ -19,7 +19,7 @@ from pathlib import Path
 import pandas as pd
 from anthropic import beta_tool
 
-from . import agreement, columns, masking
+from . import agreement, columns, masking, provenance
 from . import results as res
 from .catalog import AMBIGUOUS, DISEASES, FIRST_STABLE_DISTRICT_YEAR, MODEL_TABLES, BadInput, caveats_for, norm, resolve_disease
 
@@ -133,7 +133,10 @@ def _result(df: pd.DataFrame, call: dict, title: str, caveats: list[str] | None 
         caveats.insert(0, "SYNTHETIC DEMO DATA: every value is invented.")
     _keep_caveats(caveats)
     rid = f"R{len(RESULTS) + 1}"
-    RESULTS[rid] = {"id": rid, "rows": df.reset_index(drop=True), "title": title, "tool": call["tool"], "args": call["args"], "caveats": caveats}
+    # The trace shows the reader which result each call made and the period it covers.
+    call["result_id"], call["period"] = rid, provenance.period(df)
+    RESULTS[rid] = {"id": rid, "rows": df.reset_index(drop=True), "title": title, "tool": call["tool"], "args": call["args"], "caveats": caveats,
+                    "period": call["period"]}
     notes = "".join(f"# caution: {c}\n" for c in caveats)
     return f"result_id: {rid}\n{notes}{head}{text}"
 
@@ -837,8 +840,10 @@ def publish_result(result_id: str, chart: str = "table", x: str = "", y: str = "
     stored = RESULTS.get(result_id.strip())
     if stored is None:
         return f"Unknown result_id '{result_id}'. Available: {list(RESULTS) or 'none yet'}."
+    # Model estimates are not totals over the weeks reported: their years are not cut short.
+    partial = {} if stored["tool"] == "get_model_result" else {y: w for y, w in _last_weeks().items() if w < 52}
     try:
-        published = res.build_publication(stored, chart, x, y, series, title, note, LIMITS, regions())
+        published = res.build_publication(stored, chart, x, y, series, title, note, LIMITS, regions(), partial)
     except res.PublishError as e:
         return f"Not published: {e} Columns: {list(stored['rows'].columns)}."
     PUBLISHED[:] = [published]
@@ -847,6 +852,15 @@ def publish_result(result_id: str, chart: str = "table", x: str = "", y: str = "
 
 def build_info() -> dict:
     return json.loads((DATA / "build_info.json").read_text(encoding="utf-8"))
+
+
+def answer_provenance() -> dict:
+    """The version of the tables and of the assistant, shown with every answer (mdo_agent/provenance.py)."""
+    try:
+        info = build_info()
+    except (OSError, ValueError):
+        info = None
+    return provenance.for_answer(info)
 
 
 def regions_geojson() -> dict | None:

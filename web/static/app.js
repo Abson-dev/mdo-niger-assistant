@@ -113,11 +113,38 @@
     const ol = el("ol");
     (entry.tool_calls || []).forEach((c) => {
       const li = el("li");
+      if (c.result_id) li.append(el("span", "rid", c.result_id + " "));
       li.append(el("code", "", c.tool), document.createTextNode(" " + Object.entries(c.args || {}).map(([k, v]) => `${k}=${v}`).join(", ")));
+      if (c.period) li.append(el("span", "muted", ` (${c.period})`));
       ol.append(li);
     });
     d.append(ol);
     return d;
+  }
+
+  // The version of the tables and of the assistant behind the answer (mdo_agent/provenance.py): names, dates and hashes only.
+  function versionText(pv) {
+    if (!pv || !pv.data) return "";
+    const d = pv.data, a = pv.assistant || {};
+    const mode = d.mode === "demo" ? "demo tables (synthetic)" : d.mode === "real" ? "real tables" : "tables";
+    return `Data: ${mode}, ${d.coverage}, built ${String(d.built_at).slice(0, 10)} from project outputs ${d.source_fingerprint}` +
+      (d.mask_rule_version ? `, small-count rule v${d.mask_rule_version}` : "") + ` · Assistant ${a.version || "unknown"}, commit ${a.commit || "unknown"}`;
+  }
+  function provenanceLine(entry) {
+    const text = versionText(entry.provenance);
+    if (!text) return null;
+    const p = el("p", "provenance", text);
+    p.title = "Where this answer comes from. The fingerprint identifies the project outputs the tables were built from; it holds no value of the data.";
+    return p;
+  }
+  function publishedSource(pub, entry) {
+    const s = pub.source || {};
+    const args = Object.entries(s.args || {}).map(([k, v]) => `${k}=${v}`).join(", ");
+    const parts = [`Source: ${pub.result_id} ${s.tool || ""}${args ? " (" + args + ")" : ""}`];
+    if (s.period) parts.push(s.period);
+    const version = versionText(entry.provenance);
+    if (version) parts.push(version);
+    return el("p", "provenance", parts.join(" · "));
   }
 
   // The cautions of every table behind the answer, from the server: shown whatever the model wrote or published.
@@ -187,9 +214,12 @@
         }
         if (pub.note) r.append(el("p", "note", pub.note));
         r.append(table(pub));
+        r.append(publishedSource(pub, entry));
         a.append(r);
       }
       grounding(entry).forEach((p) => a.append(p));
+      const version = provenanceLine(entry);
+      if (version) a.append(version);
       a.append(sources(entry));
     }
     turn.append(a);
@@ -248,7 +278,7 @@
           if (!line.startsWith("data: ")) continue;
           const ev = JSON.parse(line.slice(6));
           if (ev.type === "tool") { steps.append(el("li", "", `${ev.tool} ${Object.values(ev.args || {}).join(" · ")}`)); $("tool-count").textContent = Number($("tool-count").textContent) + 1; }
-          if (ev.type === "answer") Object.assign(entry, { text: ev.text, published: ev.published, tool_calls: ev.tool_calls, caveats: ev.caveats, grounding: ev.grounding });
+          if (ev.type === "answer") Object.assign(entry, { text: ev.text, published: ev.published, tool_calls: ev.tool_calls, caveats: ev.caveats, grounding: ev.grounding, provenance: ev.provenance });
           if (ev.type === "error") entry.error = ev.message;
         }
       }

@@ -33,6 +33,9 @@ class Answer:
     caveats: list[str] = field(default_factory=list)
     # Which figures of the answer were found in the tool results of the question (grounding.check).
     grounding: dict = field(default_factory=grounding.empty)
+    # Where the answer comes from: version of the tables (mode, build date, fingerprint of the project's outputs) and of
+    # the assistant (mdo_agent/provenance.py). Each entry of tool_calls carries its result id and period.
+    provenance: dict = field(default_factory=dict)
     # Of input_tokens (which counts every input token), those read from or written to the prompt cache: the evals price them apart.
     cache_read_tokens: int = 0
     cache_creation_tokens: int = 0
@@ -118,7 +121,7 @@ class MdoAgent:
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text or "(no text)"}]
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(tools.RESULTS, tools.LIMITS, tools.regions())
         return Answer(text, list(tools.TRACE), usage.input_tokens, usage.output_tokens, refused, published, list(tools.CAVEATS), checked,
-                      usage.cache_read_tokens, usage.cache_creation_tokens)
+                      tools.answer_provenance(), usage.cache_read_tokens, usage.cache_creation_tokens)
 
     def reset(self) -> None:
         self.history.clear()

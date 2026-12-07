@@ -14,6 +14,9 @@ is then summed from the masked district weeks, as a range where it includes mask
 the same deaths at a coarser level are left without them (DHIS2 deaths by region, death totals of the validation checks,
 deaths and crude case fatality of t14_cfr_models). Every table it writes must hold only the columns allowed in
 mdo_agent/columns.py: otherwise nothing is written.
+
+build_info.json records the build date, a fingerprint of the project's outputs read (SHA-256 of their names and
+contents, mdo_agent/provenance.py) and the commit of this repository that built the tables: each answer shows them.
 """
 from __future__ import annotations
 
@@ -26,7 +29,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from mdo_agent import agreement, columns, masking
+from mdo_agent import agreement, columns, masking, provenance
 from mdo_agent.catalog import MODEL_TABLES
 
 REPO = Path(__file__).resolve().parent
@@ -236,6 +239,9 @@ def build(project: Path, out: Path, synthetic: bool = False) -> dict:
                 shutil.copyfile(models / f"{name}.csv", model_dir / f"{name}.csv")
             found.append(name)
 
+    # The project's outputs this build read: their fingerprint identifies the data version (no value is recorded).
+    read_files = [processed / f"{n}.csv" for n in PROCESSED] + [app / f"{n}.csv" for n in APP] + [models / f"{n}.csv" for n in found]
+    read_files += [geo] if geo.exists() else []
     years = source["mdo_years"]
     info = {
         "synthetic": synthetic,
@@ -249,6 +255,10 @@ def build(project: Path, out: Path, synthetic: bool = False) -> dict:
         "model_tables": found,
         "mask_deaths_below": below,
         "mask_rule_version": int(LIMITS["mask_rule_version"]),
+        "source_fingerprint": provenance.fingerprint(read_files, project),
+        "source_files": len(read_files),
+        "assistant_commit": provenance.assistant_commit(),
+        "assistant_version": provenance.assistant_version(),
     }
     (out / "build_info.json").write_text(json.dumps(info, indent=2), encoding="utf-8")
     return info
