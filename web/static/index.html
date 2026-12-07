@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>MDO Niger assistant</title>
-  <link rel="icon" href="data:,">
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
   <link rel="stylesheet" href="/static/styles.css">
   <script src="/static/vendor/vega/vega.min.js"></script>
   <script src="/static/vendor/vega/vega-interpreter.js"></script>
@@ -13,6 +13,7 @@
 </head>
 <body>
   <form id="lock" class="lock" hidden>
+    <img class="lock-logo" src="/static/logo.svg" alt="" width="56" height="56">
     <h1>MDO Niger assistant</h1>
     <p>Weekly surveillance data. Restricted access: accounts are created by the administrator.</p>
     <label for="email">Email</label>
@@ -42,8 +43,10 @@
   <div id="app" class="app" hidden>
     <aside class="side">
       <div class="brand">
-        <img id="logo" class="logo" alt="" hidden>
+        <img class="brand-logo" src="/static/logo.svg" alt="" width="32" height="32">
         <div class="brand-words"><span class="brand-title">MDO Niger</span><span class="brand-sub">Data assistant</span></div>
+        <!-- The partner's logo, copied by the build from the project when it is there (/logo); hidden otherwise. -->
+        <img id="logo" class="logo" alt="" hidden>
       </div>
       <button id="new-chat" class="new-chat" type="button">New chat <span aria-hidden="true">+</span></button>
       <div class="counter"><div><strong>Tool calls</strong><span id="tool-note">None in this chat</span></div><b id="tool-count">0</b></div>
@@ -96,7 +99,7 @@
       <li><strong>You ask</strong>, in English or French.</li>
       <li><strong>The model chooses tools</strong>: read-only functions over the tables (diseases, years, weekly curves, rankings, like-for-like comparisons, seasonality, reporting, alerts, model estimates). They compute the totals, rates, changes and rankings, so the model does no arithmetic.</li>
       <li><strong>The model writes the answer</strong> from what the tools returned, under instructions that forbid inventing numbers or causes the tables do not measure.</li>
-      <li><strong>The server checks every figure</strong> of the answer against the tool results of the question, with its unit and the direction of a stated change. A direction or unit that contradicts the tool results goes back to the model once, to be corrected; the figures still not found are listed under the answer. Years and whole numbers up to 12 are counted as not checked.</li>
+      <li><strong>The server checks every figure</strong> of the answer against the tool results of the question, with its unit and the direction of a stated change. A direction or unit that contradicts the tool results goes back to the model once, to be corrected; the figures still not found are listed under the answer. Years, and whole numbers up to 12 not followed by % or a count, are counted as not checked.</li>
       <li><strong>The server lists the cautions</strong> of every tool result under the answer (partial years, changes of definition, districts before 2017, masked deaths...), whatever the model wrote.</li>
       <li><strong>You see the table and the chart or map</strong> behind the answer, checked by the server (a line never ends on a partial year by accident), with its source, its period and the version of the data and of the assistant.</li>
     </ol>

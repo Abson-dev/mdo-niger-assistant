@@ -77,6 +77,11 @@ def main():
         page.click("#lock button[type=submit]")
         page.locator("#examples .example").first.wait_for()
         page.screenshot(path=out / "home.png")
+        page.locator(".welcome-links [data-open=example]").click()
+        page.locator(".turn .chart svg").last.wait_for(timeout=15000)
+        page.wait_for_timeout(600)
+        page.locator(".turn").last.evaluate("e => e.scrollIntoView()")
+        page.screenshot(path=out / "example.png")
         for name, question in [("weekly-curves", "How does confirmed malaria look week by week?"), ("region-map", "Which regions had the highest meningitis incidence in 2022?")]:
             page.click("#new-chat")
             page.fill("#question", question)

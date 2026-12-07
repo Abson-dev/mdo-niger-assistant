@@ -243,6 +243,15 @@ def test_security_headers_and_no_external_scripts(tmp_path):
     assert c.get("/api/status").headers["cache-control"] == "no-store"
 
 
+def test_the_logo_is_served_before_sign_in_and_is_the_tab_icon(tmp_path):
+    c = client(store(tmp_path), tmp_path)
+    r = c.get("/static/logo.svg")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("image/svg+xml") and b"<svg" in r.content
+    assert 'rel="icon" type="image/svg+xml" href="/static/logo.svg"' in c.get("/").text
+    # The partner's logo stays apart: not in the repository, served only when the build copied it.
+    assert c.get("/logo").status_code == 404
+
+
 @pytest.mark.parametrize(("name", "needle"), [("AuthenticationError", "ANTHROPIC_API_KEY"), ("RateLimitError", "rate limit"),
                                               ("APIConnectionError", "reach"), ("OtherError", "failed")])
 def test_error_messages(name, needle):

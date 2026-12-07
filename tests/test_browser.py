@@ -142,6 +142,9 @@ def test_home_page_shows_examples_and_the_synthetic_label(page):
     if "SYNTHETIC" in (page.locator("#banner").text_content() or ""):
         assert page.locator("#banner").is_visible()
     assert not page.locator("#logo").is_visible()
+    # The assistant's own logo: in the side bar and as the tab icon, served by the app under its security policy.
+    assert page.locator(".brand-logo").is_visible() and page.locator(".brand-logo").evaluate("e => e.naturalWidth") > 0
+    assert page.locator("link[rel=icon]").get_attribute("href") == "/static/logo.svg"
 
 
 @pytest.mark.parametrize("question", ["curve", "trend", "rank", "scatter", "grid", "map"])
@@ -239,6 +242,8 @@ def test_sources_list_the_tool_calls(page):
 
 def test_history_survives_a_reload(page):
     ask(page, "plain")
+    # The list comes back from the server just after the answer is drawn.
+    page.wait_for_selector(".history li")
     assert page.locator(".history li").count() == 1
     page.reload()
     page.wait_for_selector(".history li")
@@ -280,6 +285,8 @@ def test_the_welcome_page_warns_and_opens_the_example(page):
     assert re.match(r"Questions today: 0 of \d+", page.locator("#usage").text_content())
     page.locator(".welcome-links [data-open=example]").click()
     page.locator(".turn .example-tag").wait_for()
+    # The list comes back from the server just after the answer is drawn.
+    page.wait_for_selector(".history li")
     assert page.locator(".history li").count() == 1
 
 
@@ -311,6 +318,7 @@ def test_sign_in_a_temporary_password_and_sign_out(browser):
     context = browser.new_context()
     p = context.new_page()
     p.goto(url)
+    assert p.locator(".lock-logo").evaluate("e => e.complete && e.naturalWidth > 0")
     sign_in(p, password="wrong-password")
     p.locator("#lock-error:not(:empty)").wait_for()
     assert not p.locator("#app").is_visible()

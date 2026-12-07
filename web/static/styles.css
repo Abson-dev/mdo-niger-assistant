@@ -1,4 +1,5 @@
-/* MDO Niger assistant: same colours as the MDO dashboard (app/www/style.css of msf-mdo-niger). */
+/* MDO Niger assistant: same colours as the MDO dashboard (app/www/style.css of msf-mdo-niger), red on charcoal, the
+   red of the assistant's logo (static/logo.svg). */
 :root {
   --navy: #22262b; --navy-text: #c9ccd1; --navy-2: #363b42; --teal: #c40000; --teal-dark: #9c0000; --teal-pale: #fdeeee;
   --bg: #f3f3f1; --surface: #fff; --ink: #17191c; --ink-2: #47494d; --muted: #5f6670; --grid: #e3e3de;
@@ -17,6 +18,7 @@ button { cursor: pointer; }
 
 /* Lock */
 .lock { max-width: 360px; margin: 14vh auto; background: var(--surface); border-top: 5px solid var(--teal); border-radius: 12px; padding: 1.8rem; box-shadow: 0 10px 40px rgba(23, 25, 28, .15); display: flex; flex-direction: column; gap: .6rem; }
+.lock-logo { display: block; width: 56px; height: 56px; margin: 0 0 .2rem; }
 .lock h1 { margin: 0; color: var(--navy); font-size: 1.25rem; }
 .lock p { margin: 0; color: var(--ink-2); font-size: .85rem; }
 .lock label { font-weight: 650; font-size: .82rem; margin-top: .6rem; }
@@ -28,7 +30,8 @@ button { cursor: pointer; }
 .app { display: grid; grid-template-columns: 272px minmax(0, 1fr); height: 100vh; }
 .side { background: var(--navy); color: #fff; padding: 1.1rem 1rem; display: flex; flex-direction: column; gap: .8rem; min-height: 0; }
 .brand { display: flex; align-items: center; gap: .65rem; line-height: 1.25; }
-.logo { height: 38px; width: auto; background: #fff; border-radius: 6px; padding: 3px; }
+.brand-logo { flex: 0 0 auto; width: 32px; height: 32px; }
+.logo { height: 38px; width: auto; margin-left: auto; background: #fff; border-radius: 6px; padding: 3px; }
 .brand-words { display: flex; flex-direction: column; }
 .brand-title { font-size: 1.05rem; font-weight: 750; }
 .brand-sub { color: var(--navy-text); font-size: .8rem; }

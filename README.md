@@ -1,3 +1,5 @@
+<img src="web/static/logo.svg" alt="" width="64" height="64">
+
 # MDO Niger assistant
 
 Ask, in plain English or French, what Niger's weekly notifiable disease surveillance shows. Every answer comes with its table, a chart or map when it helps, a CSV download, the cautions that apply, a check of its figures against the tool results, and the tool calls behind it.
@@ -9,6 +11,8 @@ Ask, in plain English or French, what Niger's weekly notifiable disease surveill
 > *Has diphtheria really increased since 2017? Give the model estimates with their confidence intervals.*
 
 It is the AI companion of [msf-mdo-niger](https://github.com/Abson-dev/msf-mdo-niger), which turns the yearly surveillance workbooks into clean tables, a dashboard and statistical models. This repository holds code and documentation only: the data stay out of it.
+
+![The home page on invented data](docs/screenshots/home.png)
 
 ![Weekly curves on invented data](docs/screenshots/weekly-curves.png)
 
@@ -82,7 +86,7 @@ The model chooses which tools to call and which columns and chart type to show. 
 | **Command line**: `python ask.py "..."` | `ANTHROPIC_API_KEY` | One question, or interactive |
 | **Skill**: [`skill/SKILL.md`](skill/SKILL.md) with `mdo_cli.py` | An assistant that loads skills, such as Claude Code | The same tools from the assistant you already use |
 
-Anyone can also run the tools directly with `python mdo_cli.py`, with no API key. In the web app, **See an example** shows a complete answer with no API key and at no cost: the server writes it from the tables with the assistant's own tools ([`example.py`](mdo_agent/example.py)), on meningitis cases of the last year week by week against the three years before, cut to the same week, with the death totals that include masked district-weeks given as ranges. It is labelled as an example written by the server, and it does not count against the daily limit. The home page says what the figures are and are not (notified cases, not incidence; small death counts masked) and links to the example and the help pages. Each answer can be rated, thumbs up or down with an optional comment, kept with the turn and in `feedback.jsonl` in the state folder to find weak answers; the side bar shows the questions asked today against the daily limit. **How it works** and **Years and data** (from `/api/about`) say what the assistant reads, the years and their last week, the disease series, the tables, the tools with the first sentence of their description, what is masked and why, and the limits.
+Anyone can also run the tools directly with `python mdo_cli.py`, with no API key. In the web app, **See an example** shows a complete answer with no API key and at no cost: the server writes it from the tables with the assistant's own tools ([`example.py`](mdo_agent/example.py)), on meningitis cases of the last year week by week against the three years before, cut to the same week, with the death totals that include masked district-weeks given as ranges. It is labelled as an example written by the server, and it does not count against the daily limit (screenshot below). The home page says what the figures are and are not (notified cases, not incidence; small death counts masked) and links to the example and the help pages. Each answer can be rated, thumbs up or down with an optional comment, kept with the turn and in `feedback.jsonl` in the state folder to find weak answers; the side bar shows the questions asked today against the daily limit. **How it works** and **Years and data** (from `/api/about`) say what the assistant reads, the years and their last week, the disease series, the tables, the tools with the first sentence of their description, what is masked and why, and the limits.
 
 ## What it can answer
 
@@ -102,6 +106,8 @@ Anyone can also run the tools directly with `python mdo_cli.py`, with no API key
 | **The reader** | `publish_result` | The checked table and chart under the answer |
 
 ![A region map on invented data](docs/screenshots/region-map.png)
+
+![The example written by the server, on invented data](docs/screenshots/example.png)
 
 **It cannot:** forecast coming weeks, explain why a series moved, go below the health district, separate ages or sexes, give a district's deaths in a week when there were 1 to 4, or say anything after 2024 week 43. Notified cases are not true incidence. It says so rather than guess.
 
@@ -149,7 +155,7 @@ On a server, put HTTPS in front of it and mark the cookie secure: `MDO_AGENT_SEC
 | `MDO_AGREEMENT` | `agreement.local.json` | The data-sharing agreement record that real tables need |
 | `MDO_NIGER_PROJECT` | `../MDO - Niger` | The project's folder |
 
-The MSF logo is not in this repository. The build copies it from the project when it is there; without it the app runs with no logo.
+The MSF logo is not in this repository. The build copies it from the project when it is there, and the app shows it beside its own; without it the app runs with its own logo only (`web/static/logo.svg`, also the tab icon).
 
 Each question takes a few tool calls, and the instructions and tool definitions are cached between questions. `ask.py` prints the tokens used; see the [current prices](https://www.anthropic.com/pricing).
 
