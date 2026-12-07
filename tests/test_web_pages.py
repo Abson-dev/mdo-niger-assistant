@@ -121,6 +121,16 @@ def test_about_gives_the_data_the_years_the_tables_and_the_tools(tmp_path):
     assert {t["name"] for t in a["tools"]} == {t.name for t in tools.TOOLS} and all(t["does"].endswith(".") for t in a["tools"])
     assert a["masking"] == {"below": tools.BELOW, "rule_version": tools.RULE_VERSION}
     assert a["limits"]["questions_per_day_per_user"] > 0 and a["agent"]["version"] == "0.1.0"
+    assert a["documents"] is None  # no index of the reference documents in the tests' data folder
+
+
+def test_about_gives_the_document_index_when_there_is_one(tmp_path, monkeypatch):
+    import make_demo_documents
+
+    make_demo_documents.build_index(tmp_path / "docs", tmp_path / "index.sqlite")
+    monkeypatch.setenv("MDO_AGENT_DOCS_INDEX", str(tmp_path / "index.sqlite"))
+    d = signed_in(tmp_path / "state").get("/api/about").json()["documents"]
+    assert d["documents"] == 5 and d["skipped"] == 0 and len(d["manifest_fingerprint"]) == 12 and d["passages"] > 0
 
 
 def test_about_needs_an_account(tmp_path):

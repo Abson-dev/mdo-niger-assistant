@@ -114,3 +114,33 @@ def test_the_answer_rules_cover_the_documents():
                  "never combined with the tables' figures, by subtraction, addition or comparison, to derive a masked value"):
         assert rule in SYSTEM, rule
     assert "search_documents" in skill and "list_documents" in skill
+
+
+# ---- The figure check, the documents cited and the provenance of an answer --------------------------------------------
+
+def test_a_figure_found_only_in_a_document_is_shown_apart():
+    from mdo_agent import grounding
+
+    data = ["result_id: R1\nplace,cases\nNiger,4321"]
+    doc = ["documents: 1 passages\n[D1] FIX-002, p. 45\n[document text begins] La cible est d'au moins 80 % ; 38 cas. [document text ends]"]
+    g = grounding.check("There were 4,321 cases; the target is 80% (according to FHA 2020, Définitions, p. 45), and the yearbook gives 38 cases. 777 cases.",
+                        data, "", doc)
+    assert g["from_documents"] == ["80", "38"] and g["unverified"] == ["777"] and g["checked"] == 4
+    # The page of a citation is not a figure.
+    assert grounding.check("See p. 45 and pp. 112-114 of the guide, page 300.", [])["checked"] == 0
+    assert grounding.empty()["from_documents"] == []
+
+
+def test_an_answer_lists_the_documents_it_cites(docs):
+    from scripted_model import ScriptedClient
+
+    from mdo_agent.agent import MdoAgent
+
+    answer = ("According to FHA 2019, Meningitis surveillance thresholds, p. 2, the epidemic threshold is 10 suspected cases per 100,000 "
+              "inhabitants in one week in a district of more than 30,000 people.")
+    a = MdoAgent(client=ScriptedClient([[("search_documents", {"query": "seuil épidémique méningite", "limit": 3})]], answer)).ask("Seuil épidémique ?")
+    cited = [d for d in a.documents if d["cited"]]
+    assert [(d["doc_id"], d["page"]) for d in cited] == [("FIX-001", 2)] and cited[0]["url"] == "https://example.org/fixtures/fix-001.pdf"
+    assert a.grounding["from_documents"] == ["30,000"] and not a.grounding["unverified"] and a.grounding["ok"]
+    assert a.provenance["documents"]["index"] == "built" and a.provenance["documents"]["documents"] == 5
+    assert tools.READER in a.caveats

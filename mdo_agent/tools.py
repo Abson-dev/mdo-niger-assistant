@@ -966,7 +966,7 @@ def answer_provenance() -> dict:
         info = build_info()
     except (OSError, ValueError):
         info = None
-    return provenance.for_answer(info)
+    return provenance.for_answer(info, documents.index_info())
 
 
 def regions_geojson() -> dict | None:

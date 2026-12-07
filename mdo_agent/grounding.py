@@ -7,7 +7,9 @@ among the numbers of this question's tool outputs. Nothing else is a source:
 - not the question: a number found only there is reported apart, "from the question, not checked", because a user
   can write any figure and the model must not pass it on as a result;
 - not the earlier turns: the browser sends them back with each question, so they can say anything;
-- not the instructions or the tool descriptions, which the model could quote as if they were results.
+- not the instructions or the tool descriptions, which the model could quote as if they were results;
+- not the reference documents: a number found only in the passages that search_documents returned is reported apart,
+  "from the documents", attributed to them and not checked against the tables. It is not a verified figure of the data.
 
 How a number is read:
 - "1,234", "1 234" and "12 345 678" are grouped thousands; a group starts with 1 to 3 digits, so "en 2022 312 décès"
@@ -40,8 +42,9 @@ and relative claims ("twice as high") are not checked.
 
 Not checked, and counted as such: whole numbers from 0 to 12 (counts, ranks, months) unless directly followed by % or a
 count noun (deaths, cases, households, people, children, women, in French or English); years (4 digits without
-separator, 1990 to 2035, not followed by a count noun or %); the unit of a rate ("per 100,000"); dates; and numbers
-that are part of a name (R1, t03, hhh4), which are not read as numbers at all.
+separator, 1990 to 2035, not followed by a count noun or %); the unit of a rate ("per 100,000"); the page of a citation
+("p. 45", "pp. 12-14", "page 7"); dates; and numbers that are part of a name (R1, t03, hhh4), which are not read as
+numbers at all.
 
 A direction or unit mismatch is first sent back to the model, once, to correct the sentence or remove the claim
 (mdo_agent/agent.py); what remains is reported to the reader, with the numbers not found. They are warnings, not
@@ -72,6 +75,8 @@ PERCENT = re.compile(r"\s*(?:%|pour\s?cent\b|per\s?cent\b)", re.IGNORECASE)
 # A figure written as a share: with %, or as percentage points (for the unit check only).
 SHARE = re.compile(r"\s*(?:%|pour\s?cent\b|per\s?cent\b|points?\b|pts?\b|pp\b)", re.IGNORECASE)
 PER = re.compile(r"(?:\bper|\bpour|/)\s*$", re.IGNORECASE)
+# The page of a citation: "p. 45", "pp. 12-14", "page 7".
+PAGE = re.compile(r"(?:\bpp?\.|\bpages?)\s*(?:\d+\s*[-,]\s*)?$", re.IGNORECASE)
 UNITS = {1e3, 1e4, 1e5, 1e6}
 # (value, tolerance, decimals a source must write it with, or None)
 Candidate = tuple[float, float, "int | None"]
@@ -103,7 +108,7 @@ SENTENCE = re.compile(r"(?<=[.!?;])\s+|\n+")
 
 
 def empty() -> dict:
-    return {"checked": 0, "skipped": 0, "unverified": [], "from_question": [], "unit_mismatch": [], "unit_not_checked": 0,
+    return {"checked": 0, "skipped": 0, "unverified": [], "from_question": [], "from_documents": [], "unit_mismatch": [], "unit_not_checked": 0,
             "direction_mismatch": [], "directions_checked": 0, "directions_not_checked": 0, "ok": True}
 
 
@@ -167,7 +172,7 @@ def _skipped(m: re.Match) -> bool:
     whole = not m["sep"] and tol >= 0.5 and value == int(value)
     if whole and abs(value) in UNITS and PER.search(m.string[:m.start()]):
         return True
-    if _is_year(m):
+    if _is_year(m) or (whole and not m["scale"] and PAGE.search(m.string[:m.start("int")])):
         return True
     return whole and not m["scale"] and abs(value) <= 12 and not counted
 
@@ -363,13 +368,14 @@ def problems(g: dict) -> list[str]:
     return out
 
 
-def check(answer: str, sources: list[str], question: str = "") -> dict:
-    """{checked: numbers looked for, skipped: numbers not checked (years, small whole numbers, units), unverified: those
-    found nowhere, from_question: those found only in the question (both as written), unit_mismatch: those found only as
+def check(answer: str, sources: list[str], question: str = "", documents: list[str] | None = None) -> dict:
+    """{checked: numbers looked for, skipped: numbers not checked (years, small whole numbers, units, pages), unverified:
+    those found nowhere, from_documents: those found only in the reference documents' passages (documents), not in the
+    data's tool results, from_question: those found only in the question (all as written), unit_mismatch: those found only as
     a value of another unit, unit_not_checked: found, written with a unit, but only as values of unknown unit,
     direction_mismatch: sentences whose word of direction contradicts their two figures ({sentence, from, to, says}),
     directions_checked and directions_not_checked: the changes "from X to Y" checked or left out, ok: no warning}."""
-    src, asked = Sources(sources), Sources([question])
+    src, asked, docs = Sources(sources), Sources([question]), Sources(documents or [])
     out = empty()
     for m in _matches(answer):
         if _skipped(m):
@@ -388,7 +394,12 @@ def check(answer: str, sources: list[str], question: str = "") -> dict:
             else:
                 out["unit_not_checked"] += 1
             continue
-        bucket = out["from_question"] if any(asked.has(v, tol, need) for v, tol, need in cands) else out["unverified"]
+        if any(docs.has(v, tol, need, pct) for v, tol, need in cands):
+            bucket = out["from_documents"]
+        elif any(asked.has(v, tol, need) for v, tol, need in cands):
+            bucket = out["from_question"]
+        else:
+            bucket = out["unverified"]
         if written not in bucket:
             bucket.append(written)
     _check_directions(answer, src, out)

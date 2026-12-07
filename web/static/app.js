@@ -124,8 +124,10 @@
     if (!pv || !pv.data) return "";
     const d = pv.data, a = pv.assistant || {};
     const mode = d.mode === "demo" ? "demo tables (synthetic)" : d.mode === "real" ? "real tables" : "tables";
+    const docs = pv.documents || {};
     return `Data: ${mode}, ${d.coverage}, built ${String(d.built_at).slice(0, 10)} from project outputs ${d.source_fingerprint}` +
-      (d.mask_rule_version ? `, small-count rule v${d.mask_rule_version}` : "") + ` · Assistant ${a.version || "unknown"}, commit ${a.commit || "unknown"}`;
+      (d.mask_rule_version ? `, small-count rule v${d.mask_rule_version}` : "") + ` · Assistant ${a.version || "unknown"}, commit ${a.commit || "unknown"}` +
+      (docs.index === "built" ? ` · Documents: index built ${String(docs.built_at).slice(0, 10)}, manifest ${docs.manifest_fingerprint}, ${docs.documents} documents` : "");
   }
   function provenanceLine(entry) {
     const text = versionText(entry.provenance);
@@ -163,6 +165,12 @@
       p.title = "The assistant must take every figure from its tools. These were not found there, at the precision written.";
       out.push(p);
     }
+    const fromDocs = g.from_documents || [];
+    if (fromDocs.length) {
+      const p = el("p", "grounding documents", `From the reference documents, attributed to them, not checked against the tables: ${fromDocs.join(", ")}.`);
+      p.title = "These figures were found only in the passages of reference documents the assistant read, not in the data tools' results. They are the documents' own figures.";
+      out.push(p);
+    }
     if ((g.from_question || []).length) {
       const p = el("p", "grounding question", `From the question, not checked: ${g.from_question.join(", ")}.`);
       p.title = "These figures appear in the question only. The question is not a source: check them before use.";
@@ -183,15 +191,50 @@
       p.title = "The server sent the sentences whose direction or unit contradicted the tool results back to the model, once, to correct or remove them.";
       out.push(p);
     }
-    if (!out.some((p) => !p.classList.contains("corrected"))) {
+    if (!out.some((p) => !p.classList.contains("corrected") && !p.classList.contains("documents"))) {
       const extra = [];
       if (g.unit_not_checked) extra.push(`unit not checked for ${g.unit_not_checked}`);
       if (g.directions_checked) extra.push(`${g.directions_checked} change${g.directions_checked > 1 ? "s" : ""} checked for direction`);
-      const p = el("p", "grounding ok", `All ${g.checked} figures checked were found in the tool results; ${g.skipped || 0} not checked (years, small whole numbers, units)${extra.length ? "; " + extra.join("; ") : ""}.`);
+      const p = el("p", "grounding ok", `All ${g.checked - fromDocs.length} figures checked were found in the tool results; ${g.skipped || 0} not checked (years, small whole numbers, units)${extra.length ? "; " + extra.join("; ") : ""}.`);
       p.title = "Years, whole numbers from 0 to 12 not followed by % or a count, and the unit of a rate are not checked. A unit is checked where the tables say whether a value is a count or a percentage.";
       out.push(p);
     }
     return out;
+  }
+
+  // The reference documents behind the answer: those it cites, with a link to the source (http or https only), and the
+  // other passages read. Titles and names go through textContent.
+  function docItem(d) {
+    const li = el("li");
+    const url = /^https?:\/\//i.test(d.url || "") ? d.url : "";
+    if (url) {
+      const a = el("a", "", d.title);
+      a.href = url; a.target = "_blank"; a.rel = "noopener noreferrer";
+      li.append(a);
+    } else li.append(el("span", "", d.title));
+    li.append(document.createTextNode(` · ${d.organisation}, ${d.year}, p. ${d.page}`));
+    return li;
+  }
+  function documentsBox(entry) {
+    const all = entry.documents || [];
+    if (!all.length) return null;
+    const box = el("div", "documents-cited");
+    const cited = all.filter((d) => d.cited), other = all.filter((d) => !d.cited);
+    if (cited.length) {
+      box.append(el("h4", "", "Documents cited"));
+      const ul = el("ul");
+      cited.forEach((d) => ul.append(docItem(d)));
+      box.append(ul);
+    }
+    if (other.length) {
+      const det = el("details", "documents-other");
+      det.append(el("summary", "", `${cited.length ? "Other passages read" : "Passages of reference documents read"} (${other.length})`));
+      const ul = el("ul");
+      other.forEach((d) => ul.append(docItem(d)));
+      det.append(ul);
+      box.append(det);
+    }
+    return box;
   }
 
   // An opinion on the answer: kept with the account on the server, to find weak answers and new evaluation questions.
@@ -257,6 +300,8 @@
         a.append(r);
       }
       grounding(entry).forEach((p) => a.append(p));
+      const docs = documentsBox(entry);
+      if (docs) a.append(docs);
       const version = provenanceLine(entry);
       if (version) a.append(version);
       a.append(sources(entry));
@@ -446,6 +491,12 @@
       about.tables.forEach((t) => { const li = el("li"); li.append(el("code", "", t.name), document.createTextNode(" " + t.holds)); ul.append(li); });
       body.append(ul);
     }
+    body.append(el("h3", "", "Reference documents"));
+    const di = about.documents;
+    body.append(el("p", "", di
+      ? `${di.documents} public reference documents can be searched (guidelines, WHO reports, Niger's health yearbooks, articles), ${di.passages} passages; index built ${String(di.built_at).slice(0, 10)} from the manifest ${di.manifest_fingerprint}${di.skipped ? `, ${di.skipped} files skipped` : ""}. `
+        + "A figure taken from a document is attributed to it and shown apart from the tables' figures; masked values are never completed from documents."
+      : "The reference documents' index is not built here: the assistant answers from the tables alone. See the README, Reference documents."));
     body.append(el("h3", "", "What is masked"));
     body.append(el("p", "", `Deaths from 1 to ${mask.below ? mask.below - 1 : 4} in a district and a week are masked under a provisional small-count rule (version ${mask.rule_version || "?"}), and every death total that includes them is a range. "How it works" says why.`));
     body.append(el("h3", "", "The assistant's tools"));
