@@ -2,10 +2,9 @@
 shown to the reader whatever the model writes or publishes."""
 import json
 
-import app as webapp
 import pytest
-from fastapi.testclient import TestClient
 from scripted_model import NS, ScriptedClient, usage
+from webutil import signed_in
 
 import ask
 from mdo_agent import agent as agent_module
@@ -388,9 +387,9 @@ def test_cautions_of_an_empty_result_are_kept():
     assert any("missing for 2020 and 2021" in c for c in a.caveats)
 
 
-def test_the_web_answer_carries_the_cautions_and_the_check():
-    c = TestClient(webapp.create_app("", lambda: scripted([[("get_disease_trend", {"disease": "Paludisme confirmé", "years": "2019-2022"})],
-                                                             [("list_years", {})]], "It is 987,654.")))
+def test_the_web_answer_carries_the_cautions_and_the_check(tmp_path):
+    c = signed_in(tmp_path, lambda: scripted([[("get_disease_trend", {"disease": "Paludisme confirmé", "years": "2019-2022"})],
+                                               [("list_years", {})]], "It is 987,654."))
     events = [json.loads(line[6:]) for line in c.post("/api/chat/stream", json={"question": "malaria?"}).text.splitlines() if line.startswith("data: ")]
     last = events[-1]
     assert last["type"] == "answer" and last["published"] is None

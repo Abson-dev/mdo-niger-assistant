@@ -24,3 +24,6 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .venv/
+
+# The web app's accounts, chats, feedback and security log when no other state folder is set (web/accounts.py)
+local/

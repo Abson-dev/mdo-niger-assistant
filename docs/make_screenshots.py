@@ -6,12 +6,16 @@
 import os
 import socket
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[1]
 os.environ["MDO_AGENT_DATA"] = str(REPO / "demo_data")
+# A throwaway account store: the screenshots never touch the accounts of this computer.
+STATE = Path(tempfile.mkdtemp(prefix="mdo_screens_"))
+os.environ["MDO_AGENT_STATE"] = str(STATE)
 for p in (REPO, REPO / "web", REPO / "tests"):
     sys.path.insert(0, str(p))
 
@@ -19,6 +23,7 @@ import app as webapp
 import uvicorn
 from playwright.sync_api import sync_playwright
 from scripted_model import ScriptedClient
+from webutil import PASSWORD, add
 
 from mdo_agent import tools
 from mdo_agent.agent import MdoAgent
@@ -49,7 +54,8 @@ def main():
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(webapp.create_app("", Router), host="127.0.0.1", port=port, log_level="error"))
+    acc = add(webapp.open_accounts(STATE), name="Demo User", email="demo@example.org")
+    server = uvicorn.Server(uvicorn.Config(webapp.create_app(acc, Router, STATE), host="127.0.0.1", port=port, log_level="error"))
     threading.Thread(target=server.run, daemon=True).start()
     while not server.started:
         time.sleep(0.05)
@@ -65,8 +71,17 @@ def main():
                 continue
         page = browser.new_context(viewport={"width": 1320, "height": 900}).new_page()
         page.goto(f"http://127.0.0.1:{port}")
+        page.wait_for_selector("#lock:not([hidden])")
+        page.fill("#email", "demo@example.org")
+        page.fill("#password", PASSWORD)
+        page.click("#lock button[type=submit]")
         page.locator("#examples .example").first.wait_for()
         page.screenshot(path=out / "home.png")
+        page.locator(".welcome-links [data-open=example]").click()
+        page.locator(".turn .chart svg").last.wait_for(timeout=15000)
+        page.wait_for_timeout(600)
+        page.locator(".turn").last.evaluate("e => e.scrollIntoView()")
+        page.screenshot(path=out / "example.png")
         for name, question in [("weekly-curves", "How does confirmed malaria look week by week?"), ("region-map", "Which regions had the highest meningitis incidence in 2022?")]:
             page.click("#new-chat")
             page.fill("#question", question)

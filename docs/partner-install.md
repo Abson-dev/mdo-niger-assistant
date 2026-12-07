@@ -12,7 +12,7 @@ How a partner can run the MDO Niger assistant without sending any data outside i
 | `build_agent_data.py` | The same computer | Reads the project's outputs, writes the aggregate tables to `data/` (masked small death counts, allowed columns only) |
 | The assistant (web app or `ask.py`) | The same computer, or a server on the partner's network | Reads `data/` only; sends the question, the instructions and the tool results to the model |
 | The model server | A machine on the partner's network, with a GPU | Receives the question, the instructions and the tool results; keeps nothing if configured so |
-| The browser | Users' computers | The chat history, in local storage |
+| The browser | Users' computers | Nothing: the chats are kept per account by the web app, in its state folder |
 
 With a local model nothing leaves the partner's network: the aggregate tables, the tool results and the answers stay on its machines.
 
@@ -38,7 +38,7 @@ Smaller models run on less but are more likely to miss a tool call, a caution or
 
 - The assistant reaches the model server at its base URL (for example `http://127.0.0.1:11434/v1` on the same machine, or `http://gpu-server.lan:8000/v1` on the network). Nothing else is needed: no internet access, no outside asset (the web app serves its own scripts).
 - Keep the model server reachable only from the assistant's machine, or behind the partner's firewall.
-- The web app listens on `127.0.0.1` by default; on a server set `HOST`, `APP_PASSWORD` and put HTTPS in front.
+- The web app listens on `127.0.0.1` by default; on a server set `HOST` and `MDO_AGENT_SECURE_COOKIE=true` and put HTTPS in front. Everyone signs in with a personal account created with `manage_users.py`.
 
 ## Configuring the provider
 

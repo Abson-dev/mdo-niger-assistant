@@ -2,6 +2,7 @@
 Skipped when Playwright or a browser is not available."""
 import re
 import socket
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -10,6 +11,7 @@ import app as webapp
 import pytest
 import uvicorn
 from scripted_model import ScriptedClient
+from webutil import PASSWORD, add
 
 from mdo_agent import tools
 from mdo_agent.agent import MdoAgent
@@ -66,11 +68,14 @@ class Router(MdoAgent):
         return super().ask(question, on_event)
 
 
-def serve(password=""):
+def serve(must_change=False):
+    """A server with its own accounts in a temporary folder, and one account (ana@example.org)."""
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
-    server = uvicorn.Server(uvicorn.Config(webapp.create_app(password, Router), host="127.0.0.1", port=port, log_level="error"))
+    state = Path(tempfile.mkdtemp(prefix="mdo_browser_"))
+    acc = add(webapp.open_accounts(state), must_change=must_change)
+    server = uvicorn.Server(uvicorn.Config(webapp.create_app(acc, Router, state), host="127.0.0.1", port=port, log_level="error"))
     threading.Thread(target=server.run, daemon=True).start()
     for _ in range(100):
         if server.started:
@@ -106,10 +111,18 @@ def page(browser):
     p.on("console", lambda m: p.problems.append(m.text) if m.type == "error" and "404" not in m.text else None)
     p.on("request", lambda r: p.outside.append(r.url) if not r.url.startswith((url, "data:", "blob:")) else None)
     p.goto(url)
+    sign_in(p)
     p.locator("#examples .example").first.wait_for()
     yield p
     context.close()
     server.should_exit = True
+
+
+def sign_in(p, password=PASSWORD):
+    p.wait_for_selector("#lock:not([hidden])")
+    p.fill("#email", "ana@example.org")
+    p.fill("#password", password)
+    p.click("#lock button[type=submit]")
 
 
 def ask(p, question):
@@ -123,11 +136,15 @@ def ask(p, question):
 
 def test_home_page_shows_examples_and_the_synthetic_label(page):
     assert page.locator(".example").count() == 4
+    assert "Ana Test" in page.locator("#who").text_content()
     assert page.locator("#welcome").is_visible()
     assert "diseases" in page.locator("#kicker").text_content()
     if "SYNTHETIC" in (page.locator("#banner").text_content() or ""):
         assert page.locator("#banner").is_visible()
     assert not page.locator("#logo").is_visible()
+    # The assistant's own logo: in the side bar and as the tab icon, served by the app under its security policy.
+    assert page.locator(".brand-logo").is_visible() and page.locator(".brand-logo").evaluate("e => e.naturalWidth") > 0
+    assert page.locator("link[rel=icon]").get_attribute("href") == "/static/logo.svg"
 
 
 @pytest.mark.parametrize("question", ["curve", "trend", "rank", "scatter", "grid", "map"])
@@ -225,11 +242,63 @@ def test_sources_list_the_tool_calls(page):
 
 def test_history_survives_a_reload(page):
     ask(page, "plain")
+    # The list comes back from the server just after the answer is drawn.
+    page.wait_for_selector(".history li")
     assert page.locator(".history li").count() == 1
     page.reload()
     page.wait_for_selector(".history li")
-    page.locator(".history button").first.click()
+    page.locator(".history li button").first.click()
+    # The chat comes from the server: wait for it before counting.
+    page.locator(".turn").first.wait_for()
     assert page.locator(".turn").count() == 1
+    assert page.evaluate("Object.keys(localStorage).length") == 0
+
+
+def test_chats_come_back_after_signing_in_again_and_can_be_deleted(page):
+    ask(page, "plain")
+    page.click("#sign-out")
+    sign_in(page)
+    page.wait_for_selector(".history li")
+    page.locator(".history li button").first.click()
+    page.locator(".turn").first.wait_for()
+    assert page.locator(".turn").count() == 1
+    page.once("dialog", lambda d: d.accept())
+    page.locator(".history li .delete").first.click()
+    page.wait_for_selector(".history li", state="detached")
+    assert page.locator("#welcome").is_visible() and not page.problems
+
+
+def test_feedback_on_an_answer_and_the_usage_line(page):
+    turn = ask(page, "plain")
+    turn.locator(".feedback .rate").nth(1).click()
+    turn.locator(".feedback textarea").fill("The partial year is missing.")
+    turn.locator(".feedback .small").click()
+    page.locator(".feedback .muted").wait_for()
+    assert "saved" in turn.locator(".feedback").text_content()
+    page.locator("#usage", has_text="Questions today: 1 of").wait_for()
+
+
+def test_the_welcome_page_warns_and_opens_the_example(page):
+    caution = page.locator(".caution").text_content()
+    assert "notified cases" in caution and "not incidence" in caution and "masked" in caution
+    assert page.locator(".welcome-links button").count() == 3
+    assert re.match(r"Questions today: 0 of \d+", page.locator("#usage").text_content())
+    page.locator(".welcome-links [data-open=example]").click()
+    page.locator(".turn .example-tag").wait_for()
+    # The list comes back from the server just after the answer is drawn.
+    page.wait_for_selector(".history li")
+    assert page.locator(".history li").count() == 1
+
+
+def test_the_example_shows_without_a_model(page):
+    page.locator(".side-nav [data-open=example]").click()
+    turn = page.locator(".turn").last
+    turn.locator(".chart svg").first.wait_for(timeout=10000)
+    assert turn.locator(".example-tag").count() == 1 and turn.locator(".grounding.ok").count() == 1
+    assert "district-weeks whose deaths are masked" in turn.locator(".answer-text").text_content()
+    assert "SYNTHETIC" in turn.locator(".caveats").text_content()
+    assert page.locator(".history li").count() == 1 and page.locator("#tool-count").text_content() == "4"
+    assert not page.problems and not page.outside
 
 
 def test_new_chat_starts_empty(page):
@@ -244,18 +313,45 @@ def test_no_horizontal_scroll_on_a_phone(page):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
-def test_lock_screen(browser):
-    server, url = serve(password="s3cret")
+def test_sign_in_a_temporary_password_and_sign_out(browser):
+    server, url = serve(must_change=True)
     context = browser.new_context()
     p = context.new_page()
     p.goto(url)
-    p.wait_for_selector("#lock")
-    assert not p.locator("#app").is_visible()
-    p.fill("#password", "wrong")
-    p.click("#lock button")
+    assert p.locator(".lock-logo").evaluate("e => e.complete && e.naturalWidth > 0")
+    sign_in(p, password="wrong-password")
     p.locator("#lock-error:not(:empty)").wait_for()
-    p.fill("#password", "s3cret")
-    p.click("#lock button")
+    assert not p.locator("#app").is_visible()
+    sign_in(p)
+    p.wait_for_selector("#change:not([hidden])")
+    assert p.locator("#change-cancel").is_hidden() and not p.locator("#app").is_visible()
+    p.fill("#pw-current", PASSWORD)
+    p.fill("#pw-new", "A-much-better-pass-7")
+    p.fill("#pw-again", "A-different-pass-8")
+    p.click("#change button[type=submit]")
+    assert "differ" in p.locator("#change-error").text_content()
+    p.fill("#pw-again", "A-much-better-pass-7")
+    p.click("#change button[type=submit]")
     p.wait_for_selector("#app:not([hidden])")
+    p.click("#sign-out")
+    p.wait_for_selector("#lock:not([hidden])")
+    assert p.locator(".turn").count() == 0
     context.close()
     server.should_exit = True
+
+
+def test_how_it_works_and_years_pages(page):
+    page.locator(".side-nav [data-open=how]").click()
+    page.locator("#info-body h2").wait_for()
+    assert page.locator("#info-body h2").text_content() == "How it works" and page.locator("#welcome").is_hidden()
+    assert page.locator("#info-body [data-fill=last_week_of_last_year]").text_content() == "43"
+    assert "provisional small-count rule" in page.locator("#info-body").text_content()
+    page.locator(".side-nav [data-open=years]").click()
+    page.locator("#info-body table").first.wait_for()
+    body = page.locator("#info-body").text_content()
+    assert page.locator("#info-body h2").text_content() == "Years and data"
+    assert page.locator("#info-body table").first.locator("tbody tr").count() == 10 and "no, partial" in body
+    assert "compare_years" in body and "district_week.csv.gz" in body and "Assistant version" in body and "SYNTHETIC" in body
+    page.click("#info-back")
+    assert page.locator("#info").is_hidden() and page.locator("#welcome").is_visible()
+    assert not page.problems and not page.outside

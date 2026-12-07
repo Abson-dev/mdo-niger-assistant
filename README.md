@@ -1,3 +1,5 @@
+<img src="web/static/logo.svg" alt="" width="64" height="64">
+
 # MDO Niger assistant
 
 Ask, in plain English or French, what Niger's weekly notifiable disease surveillance shows. Every answer comes with its table, a chart or map when it helps, a CSV download, the cautions that apply, a check of its figures against the tool results, and the tool calls behind it.
@@ -9,6 +11,8 @@ Ask, in plain English or French, what Niger's weekly notifiable disease surveill
 > *Has diphtheria really increased since 2017? Give the model estimates with their confidence intervals.*
 
 It is the AI companion of [msf-mdo-niger](https://github.com/Abson-dev/msf-mdo-niger), which turns the yearly surveillance workbooks into clean tables, a dashboard and statistical models. This repository holds code and documentation only: the data stay out of it.
+
+![The home page on invented data](docs/screenshots/home.png)
 
 ![Weekly curves on invented data](docs/screenshots/weekly-curves.png)
 
@@ -34,10 +38,11 @@ python mdo_cli.py compare_years disease=measles year_a=2023 year_b=2024
 python mdo_cli.py rank_places disease=meningitis year=2022
 ```
 
-To chat with it, add an [Anthropic API key](https://console.anthropic.com) as `ANTHROPIC_API_KEY` and run:
+To chat with it, add an [Anthropic API key](https://console.anthropic.com) as `ANTHROPIC_API_KEY`, create your account and run:
 
 ```bash
-MDO_AGENT_ALLOW_UNLOCKED=true python web/app.py      # then open http://127.0.0.1:8020
+python manage_users.py add you@example.org --name "Your Name" --admin   # asks for a temporary password
+python web/app.py                                    # then open http://127.0.0.1:8020 and sign in
 ```
 
 Everything from the invented system is labelled synthetic, in the tools and in the web app.
@@ -69,9 +74,9 @@ The model chooses which tools to call and which columns and chart type to show. 
 | **No unsupported ratio** | Expected live births are dropped in the build, so no maternal mortality ratio can be computed from unchecked figures. |
 | **Text from the model cannot run** | The browser inserts it as text; a strict Content-Security-Policy forbids outside scripts, and nothing is loaded from outside the app. |
 | **Each question is bounded** | 12 tool rounds, 180 seconds and 500 rows, in [`limits.json`](limits.json). |
-| **Access is controlled** | The app listens on this computer only by default and refuses to start on a reachable host without a password. |
+| **Access is personal** | Everyone signs in with their own account, created by the administrator with [`manage_users.py`](manage_users.py); nobody signs up. Passwords are hashed (scrypt), a temporary password must be changed at the first sign-in, an account is locked for 15 minutes after 5 failures, sessions are kept hashed on the server in an `httponly`, `samesite=strict` cookie, each account may ask 50 questions a day (300 for all accounts, in [`limits.json`](limits.json)), and sign-ins, failures and changes go to a security log. The app refuses to start without an active account. |
 
-**The sources hold no patient records, but sub-national counts (all but deaths from 1 to 4 in a district and a week) are sent to the Anthropic API (or to the model server configured, see [Model provider](#model-provider)) when a question needs them. Agree this use with the data owners before using the assistant on the real data or sharing it.** Chat history stays in the user's browser and can quote those values.
+**The sources hold no patient records, but sub-national counts (all but deaths from 1 to 4 in a district and a week) are sent to the Anthropic API (or to the model server configured, see [Model provider](#model-provider)) when a question needs them. Agree this use with the data owners before using the assistant on the real data or sharing it.** The chats are kept per account on the computer that runs the web app (`accounts.sqlite` in the state folder), visible to their owner only, and can quote those values; the browser keeps none.
 
 ## Three ways to use it
 
@@ -81,7 +86,7 @@ The model chooses which tools to call and which columns and chart type to show. 
 | **Command line**: `python ask.py "..."` | `ANTHROPIC_API_KEY` | One question, or interactive |
 | **Skill**: [`skill/SKILL.md`](skill/SKILL.md) with `mdo_cli.py` | An assistant that loads skills, such as Claude Code | The same tools from the assistant you already use |
 
-Anyone can also run the tools directly with `python mdo_cli.py`, with no API key.
+Anyone can also run the tools directly with `python mdo_cli.py`, with no API key. In the web app, **See an example** shows a complete answer with no API key and at no cost: the server writes it from the tables with the assistant's own tools ([`example.py`](mdo_agent/example.py)), on meningitis cases of the last year week by week against the three years before, cut to the same week, with the death totals that include masked district-weeks given as ranges. It is labelled as an example written by the server, and it does not count against the daily limit (screenshot below). The home page says what the figures are and are not (notified cases, not incidence; small death counts masked) and links to the example and the help pages. Each answer can be rated, thumbs up or down with an optional comment, kept with the turn and in `feedback.jsonl` in the state folder to find weak answers; the side bar shows the questions asked today against the daily limit. **How it works** and **Years and data** (from `/api/about`) say what the assistant reads, the years and their last week, the disease series, the tables, the tools with the first sentence of their description, what is masked and why, and the limits.
 
 ## What it can answer
 
@@ -102,6 +107,8 @@ Anyone can also run the tools directly with `python mdo_cli.py`, with no API key
 
 ![A region map on invented data](docs/screenshots/region-map.png)
 
+![The example written by the server, on invented data](docs/screenshots/example.png)
+
 **It cannot:** forecast coming weeks, explain why a series moved, go below the health district, separate ages or sexes, give a district's deaths in a week when there were 1 to 4, or say anything after 2024 week 43. Notified cases are not true incidence. It says so rather than guess.
 
 ## Use it on the real data
@@ -117,21 +124,26 @@ This needs the project's outputs and the data owners' agreement.
    ```powershell
    setx ANTHROPIC_API_KEY "sk-ant-..."     # Windows, then open a new terminal
    ```
-3. **Agreement record.** Real tables are built and read only while the data-sharing agreement is recorded on this computer, complete and in force. Copy `agreement.local.example.json` to `agreement.local.json` (ignored by Git) and fill it in: the agreement's reference, the data owner, dates, scope, authorised roles, and the SHA-256 of the signed document (`certutil -hashfile signed.pdf SHA256` on Windows), optionally with `signed_copy_path` so the copy is checked too, and the model providers it allows (`allowed_model_providers`: `"anthropic"`, `"local"`, or both; an agreement without the list covers the Anthropic API only). The build, the tools and the web app refuse real tables without it, and the agent and the web app refuse to start on real tables with a provider it does not allow. When the agreement ends, delete the real tables with `python build_agent_data.py --purge`, and clear the browser's chat history.
+3. **Agreement record.** Real tables are built and read only while the data-sharing agreement is recorded on this computer, complete and in force. Copy `agreement.local.example.json` to `agreement.local.json` (ignored by Git) and fill it in: the agreement's reference, the data owner, dates, scope, authorised roles, and the SHA-256 of the signed document (`certutil -hashfile signed.pdf SHA256` on Windows), optionally with `signed_copy_path` so the copy is checked too, and the model providers it allows (`allowed_model_providers`: `"anthropic"`, `"local"`, or both; an agreement without the list covers the Anthropic API only). The build, the tools and the web app refuse real tables without it, and the agent and the web app refuse to start on real tables with a provider it does not allow. When the agreement ends, delete the real tables with `python build_agent_data.py --purge`, and the chats and feedback, which can quote them, by deleting `accounts.sqlite` and `feedback.jsonl` from the state folder (or `python manage_users.py remove` for one account).
 4. **Project.** Keep [msf-mdo-niger](https://github.com/Abson-dev/msf-mdo-niger) next to this folder as `MDO - Niger`, or set `MDO_NIGER_PROJECT` to its path. Run its pipeline (`rebuild_data.bat`) and, for the model tables, `analysis/run_models.R`.
 5. **Tables** (a few seconds; rerun after any change in the project, in `limits.json` or in this repository's build: the tools refuse tables built under another small-count rule or version of it):
    ```bash
    python build_agent_data.py
    ```
-6. **Start**: `run_web.bat`, or `python web/app.py` with `MDO_AGENT_ALLOW_UNLOCKED=true`.
+6. **Accounts.** The app does not start without an account. Create the first one (administrator); `run_web.bat` asks for it the first time:
+   ```bash
+   python manage_users.py add you@example.org --name "Your Name" --admin
+   ```
+   Add the others the same way, without `--admin`. The temporary password is typed twice and never shown: give it by a separate channel; it must be changed at the first sign-in. `python manage_users.py list`, `reset-password`, `disable`, `enable`, `remove` and `audit` (the security log) manage them. Accounts, chats, daily counts and the security log are kept in `accounts.sqlite`, in the state folder (`MDO_AGENT_STATE`; by default `%LOCALAPPDATA%\mdo-niger-assistant` on Windows, out of OneDrive, else `local/`, ignored by Git), never in the repository.
+7. **Start**: `run_web.bat`, or `python web/app.py`.
 
-On a server, always set a password and put HTTPS in front of it: `APP_PASSWORD=... HOST=0.0.0.0 python web/app.py`.
+On a server, put HTTPS in front of it and mark the cookie secure: `MDO_AGENT_SECURE_COOKIE=true HOST=0.0.0.0 python web/app.py`.
 
 | Setting | Default | Meaning |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | none | Needed for the model |
-| `APP_PASSWORD` | none | Password of the web app |
-| `MDO_AGENT_ALLOW_UNLOCKED` | `false` | No password, on this computer only |
+| `MDO_AGENT_STATE` | `%LOCALAPPDATA%\mdo-niger-assistant` (Windows), else `local/` | The web app's accounts, chats, feedback and security log |
+| `MDO_AGENT_SECURE_COOKIE` | `false` | `true` behind HTTPS: the session cookie is sent over HTTPS only |
 | `HOST`, `PORT` | `127.0.0.1`, `8020` | Where the web app listens |
 | `MDO_AGENT_PROVIDER` | `anthropic` | `anthropic`, or `openai_compatible` for a model server such as a local one ([below](#model-provider)) |
 | `MDO_AGENT_MODEL` | `claude-opus-5-5` | Model; required with `openai_compatible` |
@@ -143,7 +155,7 @@ On a server, always set a password and put HTTPS in front of it: `APP_PASSWORD=.
 | `MDO_AGREEMENT` | `agreement.local.json` | The data-sharing agreement record that real tables need |
 | `MDO_NIGER_PROJECT` | `../MDO - Niger` | The project's folder |
 
-The MSF logo is not in this repository. The build copies it from the project when it is there; without it the app runs with no logo.
+The MSF logo is not in this repository. The build copies it from the project when it is there, and the app shows it beside its own; without it the app runs with its own logo only (`web/static/logo.svg`, also the tab icon).
 
 Each question takes a few tool calls, and the instructions and tool definitions are cached between questions. `ask.py` prints the tokens used; see the [current prices](https://www.anthropic.com/pricing).
 
@@ -175,8 +187,9 @@ python evals/run_evals.py                               # asks the real model ea
 | `tests/test_tools.py` | Every tool against values recomputed from the tables, including its cautions and error messages | No |
 | `tests/test_publish_and_loop.py` | Chart checks and the agent loop with [scripted replies](tests/scripted_model.py), and the real SDK against a fake API | Scripted |
 | `tests/test_provenance.py` | The fingerprint and commit recorded by the build, the period of each table, the provenance under every answer and published table (web app and `ask.py`), and the refusal of a line ending on a partial year for tables without a `partial_year` column | Scripted |
-| `tests/test_web.py` | Streaming, password, sessions, limits, startup rule | Scripted |
-| `tests/test_browser.py` | The client in real Chrome or Edge under the production security policy: every chart type, injected HTML, CSV, history, phone width | Scripted |
+| `tests/test_web.py` | Accounts, sign-in, sessions, temporary passwords, locks, the security log, `manage_users.py`, private chats with the history taken from the server, daily limits, streaming, startup rule | Scripted |
+| `tests/test_web_pages.py` | The fixed example (no model, every figure found, masked death totals as ranges, not counted in the daily limit, never sent to the model as history), the information pages and the feedback | No |
+| `tests/test_browser.py` | The client in real Chrome or Edge under the production security policy: sign-in and temporary password, the home page and its caution, the example, the help pages, every chart type, injected HTML, CSV, chats kept on the server, feedback, usage line, phone width | Scripted |
 | `tests/test_real_data.py` | Every national series against the project's own table | No |
 | `tests/test_evals.py` | The evaluation itself: questions, expected values computed apart from the agent, grading of ranges and masked values, the report, and the dry run end to end | Scripted |
 | `evals/run_evals.py` | 47 reference questions and 11 attacks (3 over two turns): the right figures, ranges for masked totals, the direction of a change, refusals and cautions, the right tools | **Live** |
@@ -196,7 +209,8 @@ Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: re
 ├── ask.py                 command line: questions to the model
 ├── mdo_cli.py             command line: the tools, no API key
 ├── limits.json            limits per question and for the web app, and the small-count rule
-├── run_web.bat            starts the web app on this computer
+├── run_web.bat            starts the web app on this computer (asks for the first account)
+├── manage_users.py        the web app's accounts: add, list, reset, disable, remove, security log
 ├── mdo_agent/
 │   ├── catalog.py         disease names, cautions, model tables
 │   ├── columns.py         the columns each table may hold
@@ -207,7 +221,8 @@ Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: re
 │   ├── provenance.py      the version of the data and of the assistant shown with each answer
 │   ├── system_prompt.md   the instructions: how to read the data, answer style
 │   ├── llm.py             model providers: Anthropic, or an OpenAI-compatible server
-│   └── agent.py           tool loop, history, token counts
+│   ├── agent.py           tool loop, history, token counts
+│   └── example.py         the fixed example the web app shows without a model
 ├── web/                   FastAPI server and browser client (Vega served locally)
 ├── skill/                 the same tools as a skill for any assistant
 ├── demo/                  the invented system behind the demo and the tests

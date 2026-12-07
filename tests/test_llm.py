@@ -7,6 +7,7 @@ import json
 import app as webapp
 import httpx
 import pytest
+from webutil import store
 
 from mdo_agent import agreement, llm, tools
 from mdo_agent.agent import SYSTEM, MdoAgent
@@ -224,13 +225,14 @@ def test_real_tables_refuse_a_provider_the_agreement_does_not_allow(tmp_path, mo
         MdoAgent(provider=local)
     for key, value in {"MDO_AGENT_PROVIDER": "openai_compatible", "MDO_AGENT_MODEL": "m", "MDO_AGENT_BASE_URL": LOCAL}.items():
         monkeypatch.setenv(key, value)
+    accounts = store(tmp_path / "state")
     with pytest.raises(SystemExit, match="local model"):
-        webapp.check_startup("127.0.0.1", "", True)
+        webapp.check_startup(accounts)
     with pytest.raises(SystemExit, match="does not name"):  # Anthropic requests sent elsewhere
         monkeypatch.delenv("MDO_AGENT_PROVIDER")
-        webapp.check_startup("127.0.0.1", "", True)
+        webapp.check_startup(accounts)
     monkeypatch.delenv("MDO_AGENT_BASE_URL")
-    webapp.check_startup("127.0.0.1", "", True)  # the Anthropic API is allowed
+    webapp.check_startup(accounts)  # the Anthropic API is allowed
     # Synthetic tables never need an agreement, whatever the provider.
     (data / "build_info.json").write_text(json.dumps({"synthetic": True}), encoding="utf-8")
     agreement.require_provider(data, "openai_compatible", "https://anywhere.example.com/v1")

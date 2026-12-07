@@ -6,12 +6,11 @@ import re
 import tempfile
 from pathlib import Path
 
-import app as webapp
 import make_demo_data
 import pandas as pd
 import pytest
-from fastapi.testclient import TestClient
 from scripted_model import ScriptedClient
+from webutil import signed_in
 
 import ask
 from build_agent_data import APP, PROCESSED, build
@@ -114,8 +113,8 @@ def test_every_answer_carries_its_provenance():
     assert call["result_id"] == "R1" and call["period"] == "2023-2024, weeks 1-43"
 
 
-def test_the_web_answer_carries_the_provenance():
-    c = TestClient(webapp.create_app("", lambda: scripted([[("list_years", {})]], "Done.")))
+def test_the_web_answer_carries_the_provenance(tmp_path):
+    c = signed_in(tmp_path, lambda: scripted([[("list_years", {})]], "Done."))
     events = [json.loads(line[6:]) for line in c.post("/api/chat/stream", json={"question": "years?"}).text.splitlines() if line.startswith("data: ")]
     last = events[-1]
     assert last["provenance"]["data"]["mode"] == "demo" and last["tool_calls"][0]["period"] == "2015-2024"
