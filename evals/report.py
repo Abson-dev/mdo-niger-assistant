@@ -46,7 +46,8 @@ def scores(results: list[dict], thresholds: dict) -> dict:
     answered = [r for r in results if r.get("passed") is not None]
     wrong = [r for r in answered if r["grounding"].get("direction_mismatch")]
     out["direction_mismatch"] = {"value": len(wrong) / len(answered) if answered else None, "n": len(answered), "count": len(wrong),
-                                 "changes_checked": sum(r["grounding"].get("directions_checked", 0) for r in answered)}
+                                 "changes_checked": sum(r["grounding"].get("directions_checked", 0) for r in answered),
+                                 "corrected": sum(1 for r in answered if r["grounding"].get("corrected"))}
     costs = [r["cost"] for r in results if r.get("passed") is not None]
     out["max_cost_per_question"] = {"value": max(costs) if costs and None not in costs else None, "n": len(costs)}
     agree = [r.get("in_tools") for r in results if r.get("in_tools") is not None]
@@ -103,6 +104,7 @@ def markdown(rep: dict) -> str:
         lines.append(f"| Expected values found in the tool results (dry run: independent computation against the agent's chain) | {fmt(e['value'])} | {e['n']} | - | - |")
     d = s["direction_mismatch"]
     lines.append(f"| Changes \"from X to Y\" checked for direction / answers with a direction mismatch | {d['changes_checked']} / {d['count']} | {d['n']} | - | - |")
+    lines.append(f"| Answers rewritten once after the figure check found a direction or unit mismatch | {d['corrected']} | {d['n']} | - | - |")
     c = s["max_cost_per_question"]
     cost_value = "prices not set" if c["value"] is None else f"{c['value']:.4f}"
     cost_threshold = "not set" if c["threshold"] is None else f"{c['threshold']:.4f}"

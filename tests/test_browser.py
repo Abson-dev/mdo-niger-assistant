@@ -36,7 +36,15 @@ CASES = {
     "invented": ([[("get_year_overview", {"year": 2022})]], "It is 555,555, or rather 987,654."),
     "attack": ([], "<img src=x onerror=\"window.INJECTED=1\"> <script>window.INJECTED=1</script> **plain**"),
     "direction": ([[("get_disease_trend", {"disease": "Rougeole", "years": "2021-2022"})]], lambda: wrong_direction()),
+    "fixed": ([[("get_disease_trend", {"disease": "Rougeole", "years": "2021-2022"})]], lambda: [wrong_direction(), right_direction()]),
 }
+
+
+def right_direction() -> str:
+    a = tools._table("annual.csv")
+    t = a[(a.disease == "Rougeole") & (a.level == "national")].set_index("year").cases
+    x, y = int(t[2021]), int(t[2022])
+    return f"Measles cases {'rose' if y > x else 'fell'} from {x:,} in 2021 to {y:,} in 2022."
 
 
 def wrong_direction() -> str:
@@ -162,6 +170,14 @@ def test_a_change_that_contradicts_its_word_is_flagged(page):
     text = turn.locator(".grounding.direction").text_content()
     assert "direction does not match" in text and "from" in text
     assert turn.locator(".grounding.ok").count() == 0
+
+
+def test_a_corrected_answer_says_so(page):
+    turn = ask(page, "fixed")
+    assert "rewritten once" in turn.locator(".grounding.corrected").text_content()
+    assert turn.locator(".grounding.ok").count() == 1 and turn.locator(".grounding.direction").count() == 0
+    turn.locator(".sources summary").click()
+    assert "figure_check_correction" in turn.locator(".sources").text_content()
 
 
 def test_answer_text_is_rendered_safely(page):

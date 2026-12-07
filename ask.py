@@ -40,6 +40,8 @@ def show(answer, sources: bool) -> None:
         print("Found only as a value of another unit, check before use: " + ", ".join(g["unit_mismatch"]))
     for d in g.get("direction_mismatch", []):
         print(f"The direction does not match the figures ({d['from']} to {d['to']} is not a {d['says']}), check before use: \"{d['sentence']}\"")
+    if g.get("corrected"):
+        print("The answer was rewritten once after the check found a contradiction with the tool results.")
     if g["unverified"] or g["from_question"] or g.get("unit_mismatch") or g.get("direction_mismatch"):
         print()
     elif g["checked"] or g.get("skipped"):

@@ -19,6 +19,12 @@ MODEL = SETTINGS.model
 EFFORT = SETTINGS.effort
 SYSTEM = (Path(__file__).with_name("system_prompt.md")).read_text(encoding="utf-8")
 MAX_TOKENS = 16000
+# Sent once to the model when the check of its answer finds a stated change or a unit that contradicts the tool results.
+CORRECT = ("The automatic check of your answer found a contradiction with the tool results: {problems} Write your whole "
+           "answer again, with each of these sentences corrected from the tool results above, or the claim removed. "
+           "Call no tool.")
+# The trace entry of a correction round: shown with the tool calls, so the reader sees that it happened.
+CORRECTION = "figure_check_correction"
 
 
 @dataclass
@@ -31,7 +37,8 @@ class Answer:
     published: dict | None = None
     # The cautions of every tool result of the question, once each: shown whatever the model writes or publishes.
     caveats: list[str] = field(default_factory=list)
-    # Which figures of the answer were found in the tool results of the question (grounding.check).
+    # Which figures of the answer were found in the tool results of the question (grounding.check). "corrected": the
+    # model rewrote its answer once after the check found a direction or unit mismatch.
     grounding: dict = field(default_factory=grounding.empty)
     # Where the answer comes from: version of the tables (mode, build date, fingerprint of the project's outputs) and of
     # the assistant (mdo_agent/provenance.py). Each entry of tool_calls carries its result id and period.
@@ -117,11 +124,37 @@ class MdoAgent:
         checked = grounding.empty()
         if text and not refused:
             checked = grounding.check(text, list(tools.OUTPUTS), question)
+            # A stated change or a unit that contradicts the tool results: the model corrects its answer, once, if the
+            # question has a model call and time left. The check shown is that of the answer kept.
+            fix = grounding.problems(checked)
+            if fix and last.stop_reason == "end_turn" and not timed_out and rounds < self.max_iterations and time.monotonic() < deadline:
+                rounds += 1
+                corrected = self._correct(messages, text, fix, specs, deadline, usage)
+                tools.TRACE.append({"tool": CORRECTION, "args": {"flagged": len(fix), "applied": corrected is not None}})
+                for f in tools.ON_EVENT:
+                    f({"type": "tool", "n": len(tools.TRACE), **tools.TRACE[-1]})
+                if corrected:
+                    text = corrected
+                    checked = {**grounding.check(text, list(tools.OUTPUTS), question), "corrected": True}
         # Keep only the question and the final answer in the history (append-only).
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text or "(no text)"}]
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(tools.RESULTS, tools.LIMITS, tools.regions())
         return Answer(text, list(tools.TRACE), usage.input_tokens, usage.output_tokens, refused, published, list(tools.CAVEATS), checked,
                       tools.answer_provenance(), usage.cache_read_tokens, usage.cache_creation_tokens)
+
+    def _correct(self, messages: list[dict], text: str, fix: list[str], specs: list[dict], deadline: float, usage: llm.Usage) -> str | None:
+        """Ask the model once to correct the sentences the check found wrong. Returns the new answer, or None when the
+        model gives no plain answer in time (a tool call, an error, the time up): the first answer is then kept, with
+        its check."""
+        ask = messages + [{"role": "assistant", "content": text}, {"role": "user", "content": CORRECT.format(problems=" ".join(fix))}]
+        try:
+            reply = self.provider.complete(SYSTEM, ask, specs, MAX_TOKENS)
+        except Exception:  # the first answer and its check still stand
+            return None
+        for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens"):
+            setattr(usage, k, getattr(usage, k) + getattr(reply.usage, k))
+        new = (reply.text or "").strip()
+        return new if reply.stop_reason == "end_turn" and new and time.monotonic() <= deadline else None
 
     def reset(self) -> None:
         self.history.clear()

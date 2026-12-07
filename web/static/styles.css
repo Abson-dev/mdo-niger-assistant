@@ -82,6 +82,7 @@ table.md th { background: #fafaf8; }
 .grounding.ok { color: var(--muted); }
 .grounding.warn { background: var(--amber-pale); color: var(--ink); font-weight: 600; }
 .grounding.question { background: var(--amber-pale); color: var(--ink); }
+.grounding.corrected { color: var(--ink-2); }
 .provenance { margin: .3rem 0; color: var(--muted); font-size: .76rem; overflow-wrap: anywhere; }
 .sources .rid { color: var(--muted); font-size: .76rem; }
 .note { margin: .3rem 0 .6rem; color: var(--ink-2); font-size: .8rem; }

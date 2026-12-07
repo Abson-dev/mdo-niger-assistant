@@ -43,7 +43,8 @@ count noun (deaths, cases, households, people, children, women, in French or Eng
 separator, 1990 to 2035, not followed by a count noun or %); the unit of a rate ("per 100,000"); dates; and numbers
 that are part of a name (R1, t03, hhh4), which are not read as numbers at all.
 
-A number not found, a unit mismatch and a direction mismatch are reported to the reader. They are warnings, not
+A direction or unit mismatch is first sent back to the model, once, to correct the sentence or remove the claim
+(mdo_agent/agent.py); what remains is reported to the reader, with the numbers not found. They are warnings, not
 proofs: a number can be found by chance, and the check cannot tell whether a found number is used in the right place.
 """
 from __future__ import annotations
@@ -350,6 +351,16 @@ def _check_directions(answer: str, src: Sources, out: dict) -> None:
         # Reported only when every reading of the two figures contradicts the word (or the figures are equal).
         if not any((y > x) if word == "rise" else (y < x) for x, _, _ in ca for y, _, _ in cb):
             out["direction_mismatch"].append({"sentence": sentence.strip()[:300], "from": _written(a), "to": _written(b), "says": word})
+
+
+def problems(g: dict) -> list[str]:
+    """The mismatches of a check, as sentences for the model to correct: direction and unit only. Figures not found are
+    shown to the reader, not sent back."""
+    out = [f"\"{d['sentence']}\" says it {'rose' if d['says'] == 'rise' else 'fell'}, but the figures go from {d['from']} "
+           f"to {d['to']}." for d in g.get("direction_mismatch") or []]
+    out += [f"{w} is in the tool results only as a value of another unit (a count written as a percentage or points, "
+            "or a percentage written as a count)." for w in g.get("unit_mismatch") or []]
+    return out
 
 
 def check(answer: str, sources: list[str], question: str = "") -> dict:

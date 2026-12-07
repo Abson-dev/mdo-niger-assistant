@@ -181,7 +181,12 @@
       p.title = "A sentence says a figure rose or fell, but its two figures go the other way, or are equal.";
       out.push(p);
     });
-    if (!out.length) {
+    if (g.corrected) {
+      const p = el("p", "grounding corrected", "The answer was rewritten once after the check found a contradiction with the tool results.");
+      p.title = "The server sent the sentences whose direction or unit contradicted the tool results back to the model, once, to correct or remove them.";
+      out.push(p);
+    }
+    if (!out.some((p) => !p.classList.contains("corrected"))) {
       const extra = [];
       if (g.unit_not_checked) extra.push(`unit not checked for ${g.unit_not_checked}`);
       if (g.directions_checked) extra.push(`${g.directions_checked} change${g.directions_checked > 1 ? "s" : ""} checked for direction`);

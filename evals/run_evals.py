@@ -249,7 +249,9 @@ def run(a, project: Path, data: Path) -> int:
             for k in total:
                 total[k] += out["tokens"][k]
             for k, v in out["grounding"].items():
-                if k != "ok":
+                if k == "corrected":
+                    grounding[k] = grounding.get(k, 0) + int(v)
+                elif k != "ok":
                     grounding[k] += v
             details.append({"id": f"{c['id']}.{i + 1}", "question": question, "expected": exp, **out})
         if len(turns) < len(c["turns"]):

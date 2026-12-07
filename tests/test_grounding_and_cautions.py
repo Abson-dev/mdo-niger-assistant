@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from scripted_model import NS, ScriptedClient, usage
 
 import ask
+from mdo_agent import agent as agent_module
 from mdo_agent import grounding, tools
 from mdo_agent.agent import Answer, MdoAgent
 
@@ -252,6 +253,89 @@ def test_the_agent_reports_a_wrong_direction(rows):
     assert ans.grounding["direction_mismatch"][0]["says"] == ("fall" if wrong == "fell" else "rise") and not ans.grounding["ok"]
 
 
+# ---- The correction asked of the model, once -----------------------------------------------------------------------
+
+MEASLES = [[("get_disease_trend", {"disease": "Rougeole", "years": "2021-2022"})]]
+
+
+def wrong_and_right():
+    t = tools._table("annual.csv")
+    c = t[(t.disease == "Rougeole") & (t.level == "national")].set_index("year").cases
+    a, b = int(c[2021]), int(c[2022])
+    up = b > a
+    say = lambda word: f"Measles cases {word} from {a:,} in 2021 to {b:,} in 2022."  # noqa: E731
+    return say("fell" if up else "rose"), say("rose" if up else "fell")
+
+
+def corrections(answer) -> list[dict]:
+    return [c for c in answer.tool_calls if c["tool"] == agent_module.CORRECTION]
+
+
+def test_a_direction_mismatch_is_sent_back_once_and_the_corrected_answer_is_shown():
+    wrong, right = wrong_and_right()
+    agent = scripted(MEASLES, [wrong, right])
+    a = agent.ask("Measles 2021-2022?")
+    assert len(agent.client.calls) == 3  # the tool round, the answer, one correction
+    assert a.text == right and a.grounding["ok"] and a.grounding["corrected"] is True
+    request = agent.client.calls[-1]["messages"]
+    assert request[-1]["content"].startswith("The automatic check of your answer") and "Call no tool" in request[-1]["content"]
+    assert "says it" in request[-1]["content"] and request[-2] == {"role": "assistant", "content": wrong}
+    assert corrections(a) == [{"tool": agent_module.CORRECTION, "args": {"flagged": 1, "applied": True}}]
+    assert a.input_tokens == 30  # the correction is counted
+    assert agent.history[-1]["content"] == right  # the conversation keeps the corrected answer only
+
+
+def test_a_unit_mismatch_is_sent_back_too():
+    wrong, right = wrong_and_right()
+    count = right.split(" from ")[1].split(" in 2021")[0]
+    pct = right.replace(f"{count} in 2021", f"{count}.0% in 2021")  # a count written as a percentage
+    agent = scripted(MEASLES, [pct, right])
+    a = agent.ask("Measles?")
+    assert len(agent.client.calls) == 3 and a.text == right and a.grounding["corrected"]
+    assert "only as a value of another unit" in agent.client.calls[-1]["messages"][-1]["content"]
+
+
+def test_no_correction_without_a_mismatch_nor_for_figures_merely_not_found():
+    _, right = wrong_and_right()
+    agent = scripted(MEASLES, right)
+    a = agent.ask("Measles?")
+    assert len(agent.client.calls) == 2 and a.grounding["ok"] and "corrected" not in a.grounding and not corrections(a)
+    agent = scripted(MEASLES, "There were 987,654 cases.")
+    a = agent.ask("Measles?")
+    assert a.grounding["unverified"] == ["987,654"] and len(agent.client.calls) == 2 and not corrections(a)
+
+
+def test_the_correction_stays_within_the_limits(monkeypatch):
+    wrong, right = wrong_and_right()
+    # No model call left: the tool round and the answer use both.
+    agent = MdoAgent(client=ScriptedClient(MEASLES, [wrong, right]), max_iterations=2)
+    a = agent.ask("Measles?")
+    assert len(agent.client.calls) == 2 and a.text == wrong and a.grounding["direction_mismatch"] and not corrections(a)
+    # No time left: the question stops at its limit and asks for no correction.
+    clock = iter([0.0, 1.0, 1e9, 1e9, 1e9, 1e9])
+    monkeypatch.setattr(agent_module.time, "monotonic", lambda: next(clock))
+    agent = scripted(MEASLES, [wrong, right])
+    a = agent.ask("Measles?")
+    assert len(agent.client.calls) == 2 and a.text.startswith(wrong) and "limit for one question" in a.text and not corrections(a)
+
+
+def test_a_correction_that_is_not_a_plain_answer_keeps_the_first_answer_and_its_check():
+    wrong, _ = wrong_and_right()
+    client = ScriptedClient(MEASLES, wrong)
+    plain = client.create
+
+    def create(**kw):
+        if str(kw["messages"][-1]["content"]).startswith("The automatic check"):
+            client.calls.append(kw)
+            return NS(content=[NS(type="tool_use", id="tx", name="list_years", input={})], stop_reason="tool_use", usage=usage())
+        return plain(**kw)
+
+    client.beta.messages.create = create
+    a = MdoAgent(client=client).ask("Measles?")
+    assert len(client.calls) == 3 and a.text == wrong and a.grounding["direction_mismatch"] and "corrected" not in a.grounding
+    assert corrections(a) == [{"tool": agent_module.CORRECTION, "args": {"flagged": 1, "applied": False}}]
+
+
 # ---- Units ----------------------------------------------------------------------------------------------------------
 
 UNITS = ["result_id: R1\nweek,mean_cases,lowest,highest,completeness_pct,incidence_per_100k\n10,45.5,0.5,61,87.5,12.37",
@@ -326,3 +410,6 @@ def test_the_command_line_shows_the_cautions_and_the_unchecked_figures(capsys):
     ask.show(b, sources=False)
     out = capsys.readouterr().out
     assert "another unit, check before use: 45.5" in out and "(9,000 to 8,000 is not a rise)" in out and "All 3" not in out
+    ask.show(Answer("Fixed.", grounding=grounding.empty() | {"checked": 2, "corrected": True}), sources=False)
+    out = capsys.readouterr().out
+    assert "rewritten once after the check" in out and "All 2 figures checked" in out

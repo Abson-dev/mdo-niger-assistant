@@ -33,7 +33,9 @@ class ScriptedAPI:
     def handler(self, request: httpx2.Request) -> httpx2.Response:
         body = json.loads(request.content)
         self.requests += 1
-        if isinstance(body["messages"][-1]["content"], str):  # a new question: start its script again
+        last = body["messages"][-1]["content"]
+        # A new question starts its script again; a correction request of the figure check (agent.CORRECT) does not.
+        if isinstance(last, str) and not last.startswith("The automatic check of your answer"):
             self.step = 0
         if self.step < len(self.calls):
             name, args = self.calls[self.step]
