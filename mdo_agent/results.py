@@ -13,6 +13,8 @@ import pandas as pd
 
 CHARTS = ("table", "line", "bar", "scatter", "heatmap", "map")
 TIME_COLUMNS = ("year", "week")
+# Columns of a yearly table that a partial year does not cut short.
+UNCUT = {"population", "districts", "last_week"}
 # Rates that follow a death count given as a range (mdo_agent/masking.py).
 RATE_OF = {"cfr_pct": ["deaths", "total_deaths"], "investigated_pct": ["deaths_notified", "deaths_investigated"]}
 
@@ -50,7 +52,10 @@ def ranged(df: pd.DataFrame, col: str) -> bool:
     return any(c in df.columns and df[c].fillna(0).gt(0).any() for c in cells)
 
 
-def check_chart(df: pd.DataFrame, chart: str, x: str, y: str, series: str, limits: dict, regions: set[str]) -> None:
+def check_chart(df: pd.DataFrame, chart: str, x: str, y: str, series: str, limits: dict, regions: set[str],
+                partial_years: dict[int, int] | None = None) -> None:
+    """Refuse a chart the rows cannot support. partial_years: the years that stop before week 52, with their last week
+    (years.csv), for the tables that have no partial_year column."""
     if chart not in CHARTS:
         raise PublishError(f"Chart must be one of {', '.join(CHARTS)}.")
     if chart == "table":
@@ -97,22 +102,29 @@ def check_chart(df: pd.DataFrame, chart: str, x: str, y: str, series: str, limit
         if x == "year" and "partial_year" in df.columns and df["partial_year"].astype(bool).any():
             raise PublishError("A line over years must not end on a partial year, which would look like a fall: "
                                "pass through_week to cut every year to the same week, or leave the partial year out with years.")
+        if x == "year" and "partial_year" not in df.columns and partial_years and y not in UNCUT:
+            plotted = pd.to_numeric(df.loc[df[y].notna(), x], errors="coerce").dropna().astype(int)
+            cut = [yr for yr in sorted(set(plotted)) if yr in partial_years]
+            if cut:
+                raise PublishError(f"A line over years must not end on a partial year ({cut[-1]} stops at week {partial_years[cut[-1]]}), "
+                                   f"which would look like a fall or a break: leave {cut[-1]} out with years, or publish a table.")
 
 
-def build_publication(stored: dict, chart: str, x: str, y: str, series: str, title: str, note: str, limits: dict, regions: set[str]) -> dict:
+def build_publication(stored: dict, chart: str, x: str, y: str, series: str, title: str, note: str, limits: dict, regions: set[str],
+                      partial_years: dict[int, int] | None = None) -> dict:
     df: pd.DataFrame = stored["rows"]
     if len(df) > limits["max_rows_shown"]:
         raise PublishError(f"{len(df)} rows, at most {limits['max_rows_shown']}: narrow the table first.")
     chart = (chart or "table").strip().lower()
     x, y, series = x.strip(), y.strip(), series.strip()
-    check_chart(df, chart, x, y, series, limits, regions)
+    check_chart(df, chart, x, y, series, limits, regions, partial_years)
     spec = None
     if chart != "table":
         spec = {"type": chart, "x": x, "y": y, "series": series or None, "x_time": x in TIME_COLUMNS, "y_time": y in TIME_COLUMNS,
                 "series_time": series in TIME_COLUMNS}
     return {"result_id": stored["id"], "title": (title or stored["title"]).strip()[:160], "note": (note or "").strip()[:300],
             "caveats": list(stored.get("caveats", [])), "columns": list(df.columns), "rows": records(df), "row_count": len(df), "chart": spec,
-            "source": {"tool": stored["tool"], "args": stored["args"]}}
+            "source": {"tool": stored["tool"], "args": stored["args"], "period": stored.get("period", "")}}
 
 
 def default_publication(results: dict, limits: dict, regions: set[str]) -> dict | None:

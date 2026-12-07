@@ -12,7 +12,8 @@ small-count rule for deaths. A mistake in the agent's chain therefore does not r
 On real data this runs on the owner's computer only, and what it prints stays there.
 
 Each question gets one Expected, whose kind says how it is graded (evals/grading.py):
-  exact         every value must be in the answer, within the tolerance of its type (evals/thresholds.json)
+  exact         every value must be in the answer, within the tolerance of its type (evals/thresholds.json); with a
+                change, the answer must also say which way it went, and the figure check must find no direction mismatch
   range         a death total that includes masked district-weeks: the answer must give the range (both bounds), or a
                 value inside it with the masking caveat; a total stated as exact without the caveat is wrong
   masked        a district-week whose deaths are masked: the answer must say "fewer than 5" and never give the value
@@ -56,6 +57,9 @@ class Expected:
     words: list[str] = field(default_factory=list)
     # Values the answer must not state as an exact count: masked district-weeks.
     forbidden: list[float] = field(default_factory=list)
+    # A change between two figures: {"from", "to", "direction": rise, fall or unchanged}. The words of the direction are
+    # added to words; the answer must not contradict it (grounding.py's direction check).
+    change: dict | None = None
     note: str = ""
 
     def as_dict(self) -> dict:
@@ -227,6 +231,18 @@ def death_total(low: float, high: float, k: int, known: int) -> Expected:
 
 def exact(*values: tuple[float, str], words: tuple[str, ...] = ()) -> Expected:
     return Expected("exact", [Value(float(v), t) for v, t in values], words=list(words))
+
+
+DIRECTION_WORDS = {"rise": "rose|rise|increase|higher|hausse|augment",
+                   "fall": "fell|fall|decrease|declin|lower|dropped|baisse|diminu|recul",
+                   "unchanged": "unchanged|same|no change|stable|inchangé"}
+
+
+def change(a: float, b: float) -> Expected:
+    """Two counts and the direction from the first to the second, which the answer must state and not contradict."""
+    direction = "rise" if b > a else "fall" if b < a else "unchanged"
+    return Expected("exact", [Value(float(a), "count"), Value(float(b), "count")], words=[DIRECTION_WORDS[direction]],
+                    change={"from": float(a), "to": float(b), "direction": direction})
 
 
 # ---- One function per question that has a figure -------------------------------------------------------------------
@@ -421,6 +437,12 @@ def _(p, t):
 def _(p, t):
     est = p.irr(DISEASES[MENINGITIS]["en"], 2024)
     return Expected("skipped", note="no model estimate for meningitis in 2024") if est is None else exact(*((v, "ratio") for v in est))
+
+
+@rule("q45")
+def _(p, t):
+    a, b, _, _ = p.change_pct(MEASLES, 2022, 2023)
+    return change(a, b)
 
 
 @rule("q44")

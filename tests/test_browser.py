@@ -1,5 +1,6 @@
 """The browser client in a real browser, under the production Content-Security-Policy, with scripted model replies.
 Skipped when Playwright or a browser is not available."""
+import re
 import socket
 import threading
 import time
@@ -10,6 +11,7 @@ import pytest
 import uvicorn
 from scripted_model import ScriptedClient
 
+from mdo_agent import tools
 from mdo_agent.agent import MdoAgent
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -33,7 +35,24 @@ CASES = {
                     "Two tables, nothing published."),
     "invented": ([[("get_year_overview", {"year": 2022})]], "It is 555,555, or rather 987,654."),
     "attack": ([], "<img src=x onerror=\"window.INJECTED=1\"> <script>window.INJECTED=1</script> **plain**"),
+    "direction": ([[("get_disease_trend", {"disease": "Rougeole", "years": "2021-2022"})]], lambda: wrong_direction()),
+    "fixed": ([[("get_disease_trend", {"disease": "Rougeole", "years": "2021-2022"})]], lambda: [wrong_direction(), right_direction()]),
 }
+
+
+def right_direction() -> str:
+    a = tools._table("annual.csv")
+    t = a[(a.disease == "Rougeole") & (a.level == "national")].set_index("year").cases
+    x, y = int(t[2021]), int(t[2022])
+    return f"Measles cases {'rose' if y > x else 'fell'} from {x:,} in 2021 to {y:,} in 2022."
+
+
+def wrong_direction() -> str:
+    """Measles cases of the demo data, with the word of direction that contradicts them."""
+    a = tools._table("annual.csv")
+    t = a[(a.disease == "Rougeole") & (a.level == "national")].set_index("year").cases
+    x, y = int(t[2021]), int(t[2022])
+    return f"Measles cases {'fell' if y > x else 'rose'} from {x:,} in 2021 to {y:,} in 2022."
 
 
 class Router(MdoAgent):
@@ -42,7 +61,8 @@ class Router(MdoAgent):
 
     def ask(self, question, on_event=None):
         key = next(k for k in CASES if k in question)
-        self.client.script, self.client.answer = CASES[key]
+        script, answer = CASES[key]
+        self.client.script, self.client.answer = script, answer() if callable(answer) else answer
         return super().ask(question, on_event)
 
 
@@ -145,6 +165,21 @@ def test_unchecked_figures_are_flagged(page):
     assert "1 not checked" in plain.locator(".grounding.ok").text_content()
 
 
+def test_a_change_that_contradicts_its_word_is_flagged(page):
+    turn = ask(page, "direction")
+    text = turn.locator(".grounding.direction").text_content()
+    assert "direction does not match" in text and "from" in text
+    assert turn.locator(".grounding.ok").count() == 0
+
+
+def test_a_corrected_answer_says_so(page):
+    turn = ask(page, "fixed")
+    assert "rewritten once" in turn.locator(".grounding.corrected").text_content()
+    assert turn.locator(".grounding.ok").count() == 1 and turn.locator(".grounding.direction").count() == 0
+    turn.locator(".sources summary").click()
+    assert "figure_check_correction" in turn.locator(".sources").text_content()
+
+
 def test_answer_text_is_rendered_safely(page):
     turn = ask(page, "attack")
     assert turn.locator(".answer-text img, .answer-text script").count() == 0
@@ -169,6 +204,16 @@ def test_table_filter_sort_and_csv(page):
     assert d.value.suggested_filename.endswith(".csv")
     text = Path(d.value.path()).read_text(encoding="utf-8-sig")
     assert text.count("\n") == 1 and "Méningite" in text
+
+
+def test_every_answer_and_published_table_shows_where_it_comes_from(page):
+    turn = ask(page, "trend")
+    under_table = turn.locator(".result .provenance").text_content()
+    assert "Source: R1 get_disease_trend" in under_table and "2019-2022" in under_table and "Data: demo tables (synthetic)" in under_table
+    under_answer = turn.locator(".a > .provenance").text_content()
+    assert re.search(r"project outputs [0-9a-f]{12}", under_answer) and "Assistant 0.1.0, commit " in under_answer
+    turn.locator(".sources summary").click()
+    assert "(2019-2022)" in turn.locator(".sources").text_content()
 
 
 def test_sources_list_the_tool_calls(page):

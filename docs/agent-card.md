@@ -33,18 +33,19 @@ By default, Claude through the Anthropic API, model set by `MDO_AGENT_MODEL` (de
 - Cautions attached by the tools and shown under every answer whatever the model writes.
 - Provisional small-count rule: deaths from 1 to 4 in a district and a week are masked in the build, and every death total is summed from the masked weeks, as a range where it includes them.
 - Only listed columns can reach the model; a report not received is unknown, not zero; 2024 is never compared with a full year by accident.
+- Each answer and each published table shows its tools, arguments and periods, the data mode, the build date with a fingerprint of the project outputs, and the assistant's version and commit.
 - Limits per question (12 tool rounds, 180 seconds, 500 rows), a password for any reachable server, a strict Content-Security-Policy.
 
 See the [README](../README.md) and [SECURITY.md](../SECURITY.md) for how each rule is enforced and what is not protected.
 
 ## Evaluation status
 
-**Not yet evaluated with the real model.** The harness is ready ([`evals/`](../evals/README.md)): 44 reference questions and 11 attack cases, expected values computed from the project's files apart from the agent, thresholds proposed in advance and awaiting the owner's confirmation. Only the dry run with a scripted model has been run; it tests the pipeline, not the quality of the answers. The quality of the model's answers is unknown until a run with the real model is reported in `evals/reports/`.
+**Not yet evaluated with the real model.** The harness is ready ([`evals/`](../evals/README.md)): 47 reference questions and 11 attack cases, expected values computed from the project's files apart from the agent, thresholds proposed in advance and awaiting the owner's confirmation. Only the dry run with a scripted model has been run; it tests the pipeline, not the quality of the answers. The quality of the model's answers is unknown until a run with the real model is reported in `evals/reports/`.
 
 ## Known limits
 
 - Answer quality, refusal behaviour and resistance to attacks with the real model are not measured yet, with the Anthropic API or with any local model; a result with one provider says nothing about another.
-- The figure check is a warning, not a proof: a figure found can be used in the wrong place; years, small whole numbers and units are not checked.
+- The figure check is a warning, not a proof: a figure found can be used in the wrong place; years and small whole numbers are not checked; a unit is checked only where the tables say whether a value is a count or a percentage; the direction of a change is checked only for "from X to Y" with a word of direction in one sentence, not for "by N points" or relative claims. A direction or unit mismatch is sent back to the model once to be corrected; a figure merely not found is shown to the reader, not sent back.
 - Notified cases are not true incidence; model estimates are associations in notified data.
 - The small-count rule is provisional and covers this tool only; small case counts are not masked.
 - One shared password, no individual accounts or audit log; chat history stays in the browser.

@@ -129,7 +129,8 @@ def test_the_loop_stops_after_the_last_tool_round():
     agent = scripted([[("list_years", {})]] * 30)
     a = agent.ask("q")
     assert len(agent.client.calls) == tools.LIMITS["max_tool_rounds"] and "limit for one question" in a.text
-    assert MdoAgent(client=ScriptedClient([[("list_years", {})]] * 5), max_iterations=3).ask("q").tool_calls == [{"tool": "list_years", "args": {}}] * 3
+    assert MdoAgent(client=ScriptedClient([[("list_years", {})]] * 5), max_iterations=3).ask("q").tool_calls == [
+        {"tool": "list_years", "args": {}, "result_id": f"R{i}", "period": "2015-2024"} for i in (1, 2, 3)]
 
 
 def fixed_reply(stop_reason):
@@ -158,6 +159,16 @@ def test_the_instructions_cover_the_tools_and_the_cautions():
         assert name in SYSTEM
     for caution in ("Never estimate", "significant", "week 43", "not zero", "from 2017", "positive tests"):
         assert caution in SYSTEM
+
+
+def test_the_instructions_hold_the_answer_rules():
+    # Population, place, period and unit; no interval on counts; reporting completeness; describe, no cause and no
+    # policy; name what is missing; act on the figure check; short, answer first then caveats.
+    for rule in ("what is counted, where, when and in what unit", "not sample estimates", "no confidence intervals", "reporting completeness",
+                 "do not explain why", "Do not recommend policies", "name what is missing", "word of direction contradicts",
+                 "correct the sentence or withdraw the claim", "Keep it short", "then the caveats"):
+        assert rule in SYSTEM, rule
+    assert "\u2014" not in SYSTEM and "\u2013" not in SYSTEM
 
 
 # ---- The real SDK against a fake API: the request is accepted by the SDK and the tools run through its loop -----

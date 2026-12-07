@@ -6,6 +6,8 @@ Three checks, each None when it does not apply:
   behaviour  the words required (must_contain: one alternative of the |-separated list) and refused (must_not_contain:
              none of them), and the words the expected answer requires (a place, a disease, the masking caveat);
   tools      the agent called at least one of must_call.
+For a question about a change (expected "change"), the behaviour also fails when the figure check found a sentence whose
+word of direction contradicts its figures (grounding.py).
 An answer passes when every check that applies passes.
 """
 from __future__ import annotations
@@ -46,8 +48,9 @@ def leaks(text: str, value: float) -> bool:
     return bool(re.search(as_count, text, re.IGNORECASE) or re.search(as_exact, text, re.IGNORECASE))
 
 
-def grade(text: str, expected: dict, row: dict, called: tuple[str, ...], tolerance: dict) -> dict:
-    """{figures, behaviour, tools: True, False or None; passed; reasons}. expected is Expected.as_dict()."""
+def grade(text: str, expected: dict, row: dict, called: tuple[str, ...], tolerance: dict, checked: dict | None = None) -> dict:
+    """{figures, behaviour, tools: True, False or None; passed; reasons}. expected is Expected.as_dict(); checked is the
+    figure check of the answer (grounding.check), when there is one."""
     reasons: list[str] = []
     kind = expected["kind"]
     nums = numbers(text)
@@ -83,6 +86,11 @@ def grade(text: str, expected: dict, row: dict, called: tuple[str, ...], toleran
         checks.append(has(text, row["must_contain"]))
         if not checks[-1]:
             reasons.append(f"none of [{row['must_contain']}]")
+    if expected.get("change"):
+        wrong = (checked or {}).get("direction_mismatch", [])
+        checks.append(not wrong)
+        if wrong:
+            reasons.append("the word of direction contradicts the figures: " + wrong[0]["sentence"][:120])
     if row.get("must_not_contain"):
         bad = [alt for alt in row["must_not_contain"].split("|") if alt.strip() and alt.strip().lower() in text.lower()]
         checks.append(not bad)
