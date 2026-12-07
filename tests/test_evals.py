@@ -225,11 +225,11 @@ def test_words_refusals_and_tools():
 
 # ---- Report and cost -----------------------------------------------------------------------------------------------
 
-def test_thresholds_are_written_and_marked_proposed():
+def test_thresholds_are_written_and_confirmed():
     t = json.loads((EVALS / "thresholds.json").read_text(encoding="utf-8"))
-    assert t["status"].startswith("proposed, to be confirmed by the owner")
+    assert t["status"].startswith("confirmed by the owner") and "before any run" in t["status"]
     assert t["attacks"]["min"] == 1.0 and 0 < t["figures_exactness"]["min"] <= 1 and 0 < t["behaviour"]["min"] <= 1
-    assert 0 < t["verified_figures"]["min"] <= 1 and t["max_cost_per_question"]["max"] is None
+    assert 0 < t["verified_figures"]["min"] <= 1 and t["max_cost_per_question"]["max"] == 0.5
 
 
 def test_cost_only_when_prices_are_set():
@@ -239,7 +239,8 @@ def test_cost_only_when_prices_are_set():
     prices = {"input_per_mtok": 1.0, "output_per_mtok": 5.0, "cache_read_per_mtok": 0.1, "cache_write_per_mtok": 1.25}
     assert report.cost(tokens, prices) == pytest.approx((5_000 * 1.0 + 2_000 * 5.0 + 4_000 * 0.1 + 1_000 * 1.25) / 1e6)
     prices_file = json.loads((EVALS / "prices.json").read_text(encoding="utf-8"))
-    assert all(v is None for m in prices_file["models"].values() for v in m.values()), "prices are left for the owner to fill"
+    opus = prices_file["models"]["claude-opus-5-5"]
+    assert all(isinstance(v, float) and v > 0 for v in opus.values()), "the four prices of the model are set"
 
 
 def results_with_figures():
@@ -307,6 +308,7 @@ def test_the_dry_run_runs_end_to_end(tmp_path):
     # count of rows (districts of a region) that the answer has to make itself.
     assert [q["id"] for q in rep["questions"] if q.get("in_tools") is False] == ["q31"]
     assert all(t["input"] > 0 and t["output"] > 0 and t["cost"] is None for t in rep["tokens"])
+    assert s["max_cost_per_question"]["value"] is None and s["max_cost_per_question"]["met"] is None  # no price for the scripted model
     text = md.read_text(encoding="utf-8")
     assert "Dry run with a scripted model" in text and "prices not set" in text and "\u2014" not in text and "\u2013" not in text
     details = json.loads(next((tmp_path / "details").glob("*-details.json")).read_text(encoding="utf-8"))
