@@ -201,6 +201,7 @@
   function renderTurn(entry) {
     const turn = el("article", "turn");
     turn.append(el("div", "q", entry.question));
+    if (entry.example) turn.append(el("p", "example-tag", "Example · written by the server from the tables, no model"));
     const a = el("div", "a");
     if (entry.error) a.append(el("p", "error", entry.error));
     else {
@@ -260,7 +261,7 @@
     running = true;
     $("send").disabled = true;
     $("welcome").hidden = true;
-    const history = current.turns.flatMap((t) => (t.error ? [] : [{ role: "user", content: t.question }, { role: "assistant", content: t.text || "(no text)" }]));
+    const history = current.turns.flatMap((t) => (t.error || t.example ? [] : [{ role: "user", content: t.question }, { role: "assistant", content: t.text || "(no text)" }]));
     const live = el("article", "turn");
     live.append(el("div", "q", question));
     const steps = el("ol", "steps");
@@ -301,6 +302,30 @@
     $("thread").append(renderTurn(entry));
     paintSidebar();
     $("thread").lastElementChild.scrollIntoView({ block: "start" });
+  }
+
+  // The fixed example: one answer written by the server from the tables, at no cost, kept as a new chat.
+  async function showExample() {
+    if (running) return;
+    running = true;
+    let turn;
+    try {
+      const res = await fetch("/api/example", { method: "POST" });
+      if (res.status === 401) { running = false; boot(); return; }
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.detail || `The server answered ${res.status}.`);
+      turn = j.turn;
+    } catch (e) {
+      turn = { question: "Example", error: e.message, tool_calls: [] };
+    }
+    current = { title: "Example: " + turn.question.slice(0, 51), turns: [turn] };
+    if (!turn.error) { chats.unshift(current); save(); }
+    running = false;
+    paintAll();
+  }
+
+  function open(kind) {
+    if (kind === "example") showExample();
   }
 
   function show(id) { ["lock", "change", "app"].forEach((x) => { $(x).hidden = x !== id; }); }
@@ -346,6 +371,7 @@
     paintAll();
   }
 
+  document.querySelectorAll("[data-open]").forEach((b) => { b.onclick = () => open(b.dataset.open); });
   $("ask").addEventListener("submit", (e) => { e.preventDefault(); const q = $("question").value.trim(); if (q) { $("question").value = ""; ask(q); } });
   $("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask").requestSubmit(); } });
   $("new-chat").onclick = () => { if (!running) { current = null; paintAll(); $("question").focus(); } };

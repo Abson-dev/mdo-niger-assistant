@@ -188,6 +188,24 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
         return {"locked": False, "user": u, "has_api_key": has_api_key(), "data": info, "tools": [t.name for t in tools.TOOLS],
                 "limits": tools.LIMITS, "usage": accounts.usage(u)}
 
+    # ---- The fixed example ----------------------------------------------------------------------------------
+
+    @app.post("/api/example")
+    def example(request: Request):
+        """A fixed answer written by the server from the tables: no model, no API key, no cost, and not counted in the
+        daily limit."""
+        user_of(request)
+        if not busy.acquire(blocking=False):
+            raise HTTPException(429, "Another question is running. Try again in a moment.")
+        try:
+            from mdo_agent import example as fixed
+            turn = json.loads(json.dumps(fixed.build(), ensure_ascii=False, default=str))
+        except (FileNotFoundError, agreement.AgreementError):
+            raise HTTPException(503, "The agent's tables are not built, or not readable: run python build_agent_data.py.") from None
+        finally:
+            busy.release()
+        return {"turn": turn}
+
     @app.get("/api/regions")
     def regions(request: Request):
         user_of(request)
