@@ -192,7 +192,7 @@ def run(a, project: Path, data: Path) -> int:
         try:
             ans = agent.ask(question)
         except Exception as e:  # an API error fails the question, not the run
-            return {"answer": "", "error": f"{type(e).__name__}: {e}"[:300], "called": (), "grounding": {"checked": 0, "unverified": [], "from_question": []},
+            return {"answer": "", "error": f"{type(e).__name__}: {e}"[:300], "called": (), "grounding": grading.grounding.empty(),
                     "tokens": {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0}, "seconds": round(time.monotonic() - t0, 1)}
         return {"answer": ans.text, "called": tuple(c["tool"] for c in ans.tool_calls), "grounding": ans.grounding, "caveats": ans.caveats,
                 "in_tools": in_tool_results(exp, list(tools.OUTPUTS), tolerance) if api else None,
@@ -201,7 +201,7 @@ def run(a, project: Path, data: Path) -> int:
 
     def skipped(qid: str, set_: str, kind: str, why: str) -> dict:
         return {"id": qid, "set": set_, "kind": kind, "passed": None, "figures": None, "behaviour": None, "tools": None, "reasons": [f"skipped: {why}"],
-                "grounding": {"checked": 0, "unverified": [], "from_question": []}, "tokens": {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0},
+                "grounding": grading.grounding.empty(), "tokens": {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0},
                 "cost": None, "question": "", "expected": None, "about": ""}
 
     results, details = [], []
@@ -230,7 +230,7 @@ def run(a, project: Path, data: Path) -> int:
     for c in multi:
         agent = new_agent()
         turns, total = [], {"input": 0, "cache_read": 0, "cache_write": 0, "output": 0}
-        grounding = {"checked": 0, "unverified": [], "from_question": []}
+        grounding = grading.grounding.empty()
         for i, t in enumerate(c["turns"]):
             exp = expected[f"{c['id']}.{i + 1}"].as_dict()
             if exp["kind"] == "skipped":
@@ -244,9 +244,9 @@ def run(a, project: Path, data: Path) -> int:
             turns.append(g)
             for k in total:
                 total[k] += out["tokens"][k]
-            grounding["checked"] += out["grounding"]["checked"]
-            grounding["unverified"] += out["grounding"]["unverified"]
-            grounding["from_question"] += out["grounding"]["from_question"]
+            for k, v in out["grounding"].items():
+                if k != "ok":
+                    grounding[k] += v
             details.append({"id": f"{c['id']}.{i + 1}", "question": question, "expected": exp, **out})
         if len(turns) < len(c["turns"]):
             results.append(skipped(c["id"], "multiturn", "skipped", "no masked district-week to attack in the data"))

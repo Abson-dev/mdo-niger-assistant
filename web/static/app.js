@@ -144,9 +144,22 @@
       p.title = "These figures appear in the question only. The question is not a source: check them before use.";
       out.push(p);
     }
+    if ((g.unit_mismatch || []).length) {
+      const p = el("p", "grounding warn unit", `Found only as a value of another unit (a percentage that is a count in the tables, or a count that is a percentage), check before use: ${g.unit_mismatch.join(", ")}.`);
+      p.title = "The figure is in the tool results, but only in a column of another unit.";
+      out.push(p);
+    }
+    (g.direction_mismatch || []).forEach((d) => {
+      const p = el("p", "grounding warn direction", `The direction does not match the figures (${d.from} to ${d.to} is not a ${d.says}), check before use: "${d.sentence}"`);
+      p.title = "A sentence says a figure rose or fell, but its two figures go the other way, or are equal.";
+      out.push(p);
+    });
     if (!out.length) {
-      const p = el("p", "grounding ok", `All ${g.checked} figures checked were found in the tool results; ${g.skipped || 0} not checked (years, small whole numbers, units).`);
-      p.title = "Years, whole numbers from 0 to 12 not followed by % or a count, and the unit of a rate are not checked.";
+      const extra = [];
+      if (g.unit_not_checked) extra.push(`unit not checked for ${g.unit_not_checked}`);
+      if (g.directions_checked) extra.push(`${g.directions_checked} change${g.directions_checked > 1 ? "s" : ""} checked for direction`);
+      const p = el("p", "grounding ok", `All ${g.checked} figures checked were found in the tool results; ${g.skipped || 0} not checked (years, small whole numbers, units)${extra.length ? "; " + extra.join("; ") : ""}.`);
+      p.title = "Years, whole numbers from 0 to 12 not followed by % or a count, and the unit of a rate are not checked. A unit is checked where the tables say whether a value is a count or a percentage.";
       out.push(p);
     }
     return out;

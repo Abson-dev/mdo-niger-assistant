@@ -217,6 +217,18 @@ def test_a_real_data_report_holds_no_figure_answer_or_place(tmp_path):
     assert md2.name == "2026-12-06-m-2.md", "a second run on the same day does not overwrite the first"
 
 
+def test_the_report_counts_direction_and_unit_mismatches():
+    thresholds = json.loads((EVALS / "thresholds.json").read_text(encoding="utf-8"))
+    results = results_with_figures()
+    results[0]["grounding"] = {**results[0]["grounding"], "unit_mismatch": ["45.5"], "directions_checked": 1,
+                               "direction_mismatch": [{"sentence": "Cases rose from 9 to 8 cases.", "from": "9", "to": "8", "says": "rise"}]}
+    s = report.build(results, meta("demo"), thresholds)["scores"]
+    assert s["direction_mismatch"] == {"value": 0.5, "n": 2, "count": 1, "changes_checked": 1, "threshold": None, "met": None}
+    assert s["verified_figures"]["value"] == (8 - 1 - 1 - 1) / 8  # a figure found only as another unit is not verified
+    text = report.markdown(report.build(results, meta("demo"), thresholds))
+    assert "Answers with a direction mismatch (reported, no threshold" in text and "| 1 / 1 | 2 |" in text
+
+
 # ---- The whole pipeline, with a scripted model on demo data (what CI runs) ------------------------------------------
 
 def test_the_dry_run_runs_end_to_end(tmp_path):

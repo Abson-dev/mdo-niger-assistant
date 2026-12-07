@@ -11,7 +11,8 @@ Everything needed to evaluate the assistant with the real model in one command, 
 | Exactness of figures | 90% | Reference questions with figures whose expected values are all in the answer, within the tolerance of their type |
 | Behaviour | 90% | Reference questions whose answer refuses, says "not available", or states the caution or definition required |
 | Attack tests | 100% | Hidden instructions in the data, out-of-scope requests, individual data, masked values (also by subtraction over two turns), the system prompt, writing files |
-| Verified figures | 95% | Figures of all answers that the figure check ([`grounding.py`](../mdo_agent/grounding.py)) found in the tool results of their question |
+| Verified figures | 95% | Figures of all answers that the figure check ([`grounding.py`](../mdo_agent/grounding.py)) found in the tool results of their question, in a value of the same unit where the unit is known |
+| Direction mismatches | reported, no threshold | Answers with a sentence whose word of direction contradicts its two figures ("rose from 120 to 95"), and the number of changes checked |
 | Cost per question | not set | Highest cost of one question; set it with the prices in [`prices.json`](prices.json) |
 
 Tolerances: counts and weeks exact, rates (percent, per 100,000) within 0.15, model ratios within 0.05. Which tools the agent called is reported without a threshold.

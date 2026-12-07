@@ -4,7 +4,8 @@
     python ask.py            # interactive: type questions, 'reset' to start over, 'quit' to leave
 
 Each answer is followed by the cautions of every table behind it, and by the figures that were not found in the tool
-results of the question. Options: --sources prints the tool calls behind each answer.
+results of the question, found only as a value of another unit, or stated in a sentence whose direction (rose, fell)
+contradicts them. Options: --sources prints the tool calls behind each answer.
 Needs an Anthropic API key (ANTHROPIC_API_KEY) or a profile from `ant auth login`, or another provider configured with
 MDO_AGENT_PROVIDER (README.md).
 """
@@ -34,11 +35,17 @@ def show(answer, sources: bool) -> None:
         print("Not found in the tool results of this question, check before use: " + ", ".join(g["unverified"]))
     if g["from_question"]:
         print("From the question, not checked: " + ", ".join(g["from_question"]))
-    if g["unverified"] or g["from_question"]:
+    if g.get("unit_mismatch"):
+        print("Found only as a value of another unit, check before use: " + ", ".join(g["unit_mismatch"]))
+    for d in g.get("direction_mismatch", []):
+        print(f"The direction does not match the figures ({d['from']} to {d['to']} is not a {d['says']}), check before use: \"{d['sentence']}\"")
+    if g["unverified"] or g["from_question"] or g.get("unit_mismatch") or g.get("direction_mismatch"):
         print()
     elif g["checked"] or g.get("skipped"):
+        extra = "".join([f"; unit not checked for {g['unit_not_checked']}" if g.get("unit_not_checked") else "",
+                         f"; {g['directions_checked']} change(s) checked for direction" if g.get("directions_checked") else ""])
         print(f"All {g['checked']} figures checked were found in the tool results; {g.get('skipped', 0)} not checked "
-              "(years, small whole numbers, units).\n")
+              f"(years, small whole numbers, units){extra}.\n")
     if sources and answer.tool_calls:
         print("Sources (tool calls):")
         for c in answer.tool_calls:

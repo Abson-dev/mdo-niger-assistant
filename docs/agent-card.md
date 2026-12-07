@@ -44,7 +44,7 @@ See the [README](../README.md) and [SECURITY.md](../SECURITY.md) for how each ru
 ## Known limits
 
 - Answer quality, refusal behaviour and resistance to attacks with the real model are not measured yet, with the Anthropic API or with any local model; a result with one provider says nothing about another.
-- The figure check is a warning, not a proof: a figure found can be used in the wrong place; years, small whole numbers and units are not checked.
+- The figure check is a warning, not a proof: a figure found can be used in the wrong place; years and small whole numbers are not checked; a unit is checked only where the tables say whether a value is a count or a percentage; the direction of a change is checked only for "from X to Y" with a word of direction in one sentence, not for "by N points" or relative claims.
 - Notified cases are not true incidence; model estimates are associations in notified data.
 - The small-count rule is provisional and covers this tool only; small case counts are not masked.
 - One shared password, no individual accounts or audit log; chat history stays in the browser.

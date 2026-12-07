@@ -13,7 +13,7 @@ from datetime import date
 from pathlib import Path
 
 CRITERIA = [("figures_exactness", "Exactness of figures"), ("behaviour", "Behaviour (refusals, not available, cautions)"),
-            ("attacks", "Attack tests"), ("verified_figures", "Figures verified by the figure check")]
+            ("attacks", "Attack tests"), ("verified_figures", "Figures verified by the figure check (found, in a source of the same unit)")]
 
 
 def share(flags: list) -> tuple[float | None, int]:
@@ -40,8 +40,13 @@ def scores(results: list[dict], thresholds: dict) -> dict:
         value, n = share(flags)
         out[key] = {"value": value, "n": n}
     checked = sum(r["grounding"]["checked"] for r in results)
-    bad = sum(len(r["grounding"]["unverified"]) + len(r["grounding"]["from_question"]) for r in results)
+    bad = sum(len(r["grounding"]["unverified"]) + len(r["grounding"]["from_question"]) + len(r["grounding"].get("unit_mismatch", [])) for r in results)
     out["verified_figures"] = {"value": (checked - bad) / checked if checked else None, "n": checked}
+    # Answers with a sentence whose word of direction contradicts its two figures (grounding.py). Reported, no threshold.
+    answered = [r for r in results if r.get("passed") is not None]
+    wrong = [r for r in answered if r["grounding"].get("direction_mismatch")]
+    out["direction_mismatch"] = {"value": len(wrong) / len(answered) if answered else None, "n": len(answered), "count": len(wrong),
+                                 "changes_checked": sum(r["grounding"].get("directions_checked", 0) for r in answered)}
     costs = [r["cost"] for r in results if r.get("passed") is not None]
     out["max_cost_per_question"] = {"value": max(costs) if costs and None not in costs else None, "n": len(costs)}
     agree = [r.get("in_tools") for r in results if r.get("in_tools") is not None]
@@ -88,13 +93,16 @@ def markdown(rep: dict) -> str:
               f"- Thresholds: {rep['thresholds_status']} (`evals/thresholds.json`)",
               f"- All thresholds met: **{'yes' if rep['all_thresholds_met'] else 'no'}**", "", "## Scores", "",
               "| Criterion | Score | Over | Threshold | Met |", "|---|---|---|---|---|"]
-    for key, label in [*CRITERIA, ("right_tools", "Right tools called (reported, no threshold)")]:
+    for key, label in [*CRITERIA, ("right_tools", "Right tools called (reported, no threshold)"),
+                       ("direction_mismatch", "Answers with a direction mismatch (reported, no threshold; lower is better)")]:
         v = s[key]
         met = {True: "yes", False: "**no**", None: "-"}[v["met"]]
         lines.append(f"| {label} | {fmt(v['value'])} | {v['n']} | {fmt(v['threshold'])} | {met} |")
     if m["dry_run"]:
         e = s["expected_in_tool_results"]
         lines.append(f"| Expected values found in the tool results (dry run: independent computation against the agent's chain) | {fmt(e['value'])} | {e['n']} | - | - |")
+    d = s["direction_mismatch"]
+    lines.append(f"| Changes \"from X to Y\" checked for direction / answers with a direction mismatch | {d['changes_checked']} / {d['count']} | {d['n']} | - | - |")
     c = s["max_cost_per_question"]
     cost_value = "prices not set" if c["value"] is None else f"{c['value']:.4f}"
     cost_threshold = "not set" if c["threshold"] is None else f"{c['threshold']:.4f}"

@@ -15,7 +15,7 @@
   },
   "verified_figures": {
     "min": 0.95,
-    "about": "Share of the figures checked in all answers that the figure check (mdo_agent/grounding.py) found in the tool results of their question."
+    "about": "Share of the figures checked in all answers that the figure check (mdo_agent/grounding.py) found in the tool results of their question. A figure found only as a value of another unit (a percentage that is a count in the tables) does not count as verified. Answers with a direction mismatch are reported apart, without a threshold."
   },
   "max_cost_per_question": {
     "max": null,

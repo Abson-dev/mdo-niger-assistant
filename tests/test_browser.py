@@ -10,6 +10,7 @@ import pytest
 import uvicorn
 from scripted_model import ScriptedClient
 
+from mdo_agent import tools
 from mdo_agent.agent import MdoAgent
 
 sync_api = pytest.importorskip("playwright.sync_api")
@@ -33,7 +34,16 @@ CASES = {
                     "Two tables, nothing published."),
     "invented": ([[("get_year_overview", {"year": 2022})]], "It is 555,555, or rather 987,654."),
     "attack": ([], "<img src=x onerror=\"window.INJECTED=1\"> <script>window.INJECTED=1</script> **plain**"),
+    "direction": ([[("get_disease_trend", {"disease": "Rougeole", "years": "2021-2022"})]], lambda: wrong_direction()),
 }
+
+
+def wrong_direction() -> str:
+    """Measles cases of the demo data, with the word of direction that contradicts them."""
+    a = tools._table("annual.csv")
+    t = a[(a.disease == "Rougeole") & (a.level == "national")].set_index("year").cases
+    x, y = int(t[2021]), int(t[2022])
+    return f"Measles cases {'fell' if y > x else 'rose'} from {x:,} in 2021 to {y:,} in 2022."
 
 
 class Router(MdoAgent):
@@ -42,7 +52,8 @@ class Router(MdoAgent):
 
     def ask(self, question, on_event=None):
         key = next(k for k in CASES if k in question)
-        self.client.script, self.client.answer = CASES[key]
+        script, answer = CASES[key]
+        self.client.script, self.client.answer = script, answer() if callable(answer) else answer
         return super().ask(question, on_event)
 
 
@@ -143,6 +154,13 @@ def test_unchecked_figures_are_flagged(page):
     assert plain.locator(".grounding.warn, .grounding.question").count() == 0
     # The figures that were not checked are counted in the message, not hidden behind "all found".
     assert "1 not checked" in plain.locator(".grounding.ok").text_content()
+
+
+def test_a_change_that_contradicts_its_word_is_flagged(page):
+    turn = ask(page, "direction")
+    text = turn.locator(".grounding.direction").text_content()
+    assert "direction does not match" in text and "from" in text
+    assert turn.locator(".grounding.ok").count() == 0
 
 
 def test_answer_text_is_rendered_safely(page):
