@@ -1,12 +1,13 @@
 {
-  "about": "Prices per million tokens, to fill by the owner from the provider's price page before a run. Left empty on purpose: the runner always reports token counts, and computes a cost only for a model whose four prices are set here.",
+  "source": "Anthropic price page (platform.claude.com/docs/en/about-claude/pricing), read on 2026-12-07; cache writes at the 5-minute rate, the duration the agent uses.",
+  "about": "Prices per million tokens, filled by the owner from the provider's price page before the first run. The runner always reports token counts, and computes a cost only for a model whose four prices are set here.",
   "currency": "USD",
   "models": {
     "claude-opus-5-5": {
-      "input_per_mtok": null,
-      "output_per_mtok": null,
-      "cache_read_per_mtok": null,
-      "cache_write_per_mtok": null
+      "input_per_mtok": 4.0,
+      "output_per_mtok": 20.0,
+      "cache_read_per_mtok": 0.2,
+      "cache_write_per_mtok": 5.0
     }
   }
 }

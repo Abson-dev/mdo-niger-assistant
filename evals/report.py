@@ -61,7 +61,8 @@ def scores(results: list[dict], thresholds: dict) -> dict:
         if "min" in t:
             s["threshold"], s["met"] = t["min"], (s["value"] is not None and s["value"] >= t["min"])
         elif t.get("max") is not None:
-            s["threshold"], s["met"] = t["max"], (s["value"] is not None and s["value"] <= t["max"])
+            # A cost without prices for the model that ran (a dry run, another model) is not measured, not failed.
+            s["threshold"], s["met"] = t["max"], (None if s["value"] is None else s["value"] <= t["max"])
         else:
             s["threshold"], s["met"] = None, None
     return out
