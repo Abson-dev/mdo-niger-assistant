@@ -12,7 +12,9 @@ organisation, year and title, tokenized with unicode61 and remove_diacritics 2 s
 of the documents (the manifest, with whether each was indexed); and the build date and the manifest's fingerprint.
 Search is BM25 over the title and the text. A query is cut into words (stop words dropped), each word also matches the
 longer words it starts (seuil, seuils), and the bilingual terms of document_synonyms.csv add their other-language
-equivalents, so a French query also finds English passages. Nothing here reaches the network, and only the standard
+equivalents, so a French query also finds English passages. The best 200 passages by BM25 are then ordered by how
+many of the query's concepts (a word with its equivalents) they hold, then by BM25, so that a rare word of the query
+(diphtérie) is not drowned by the equivalents of a common one (flambée, outbreak, epidemic); one passage per page. Nothing here reaches the network, and only the standard
 library is used: sqlite3 must have FTS5 (fts5_available).
 
 Document text is untrusted: the tools return it between markers, as quoted text, never as instructions.
@@ -118,6 +120,28 @@ def query_terms(query: str) -> tuple[list[str], list[str]]:
             phrases += list(group)
     phrases = [p for p in dict.fromkeys(phrases) if p not in kept][:20]
     return kept, phrases
+
+
+def concepts(query: str) -> list[tuple[str, ...]]:
+    """The concepts of a query: each of its words with the bilingual equivalents of the terms it belongs to, and each
+    multi-word term of the query with its equivalents."""
+    kept, _ = query_terms(query)
+    text = " " + " ".join(words(query)) + " "
+    out = []
+    for w in kept:
+        same = [t for g in synonyms() if w in g for t in g]
+        out.append(tuple(dict.fromkeys([w, *same])))
+    for g in synonyms():
+        if any(" " in t and f" {t} " in text for t in g):
+            out.append(g)
+    return list(dict.fromkeys(out))
+
+
+def _holds(folded: str, term: str) -> bool:
+    """Whether a folded text holds a term as FTS5 matches it: a phrase word by word, a word of 4 letters or more also
+    as the start of a longer word."""
+    tail = r"\w*" if " " not in term and len(term) >= 4 and not term.isdigit() else r"\b"
+    return re.search(r"\b" + r"\W+".join(map(re.escape, term.split())) + tail, folded) is not None
 
 
 def _term(w: str) -> str:
@@ -292,11 +316,20 @@ def search(query: str, language: str = "", organisation: str = "", year_from: in
         except sqlite3.OperationalError as e:
             raise DocumentError(f"The search could not run ({e}). Try other words.") from None
         docs = {r["id"]: dict(r) for r in con.execute("SELECT * FROM documents")}
-    out, per = [], {}
+    wanted = concepts(query)
+
+    def covered(r) -> int:
+        folded = fold(f"{docs.get(r['doc_id'], {}).get('title', '')} {r['text']}")
+        return sum(any(_holds(folded, t) for t in c) for c in wanted)
+
+    # The passages that hold more of the query's concepts first, then BM25 (sorted is stable).
+    rows = sorted(rows, key=lambda r: -covered(r))
+    out, per, pages = [], {}, set()
     for r in rows:
-        if per.get(r["doc_id"], 0) >= PER_DOCUMENT:
+        if per.get(r["doc_id"], 0) >= PER_DOCUMENT or (r["doc_id"], r["page"]) in pages:
             continue
         per[r["doc_id"]] = per.get(r["doc_id"], 0) + 1
+        pages.add((r["doc_id"], r["page"]))
         d = docs.get(r["doc_id"], {})
         out.append({"doc_id": r["doc_id"], "page": int(r["page"]), "title": d.get("title", ""), "organisation": d.get("organisation", ""),
                     "year": d.get("year", ""), "language": d.get("language", ""), "doc_type": d.get("doc_type", ""), "topics": d.get("topics", ""),

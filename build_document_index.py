@@ -25,6 +25,7 @@ from __future__ import annotations
 import argparse
 import csv
 import hashlib
+import logging
 import os
 import sqlite3
 import sys
@@ -58,6 +59,9 @@ def pdf_pages(path: Path) -> list[str]:
     """The text of each page of a PDF. Raises Skip for an encrypted file that does not open with an empty password."""
     from pypdf import PdfReader
     from pypdf.errors import PdfReadError
+
+    # pypdf warns about every odd font or object; the build reports what matters (files skipped).
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
 
     try:
         reader = PdfReader(str(path))

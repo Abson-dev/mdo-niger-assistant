@@ -173,3 +173,14 @@ def test_the_manifest_is_metadata_only_and_no_document_is_committed():
     ignored = subprocess.run(["git", "check-ignore", "documents/files/x.pdf", "data/documents.sqlite", "documents/index.sqlite"], cwd=documents.REPO,
                              capture_output=True, text=True).stdout.split()
     assert len(ignored) == 3
+
+
+def test_passages_holding_more_of_the_query_come_first_one_per_page(corpus):
+    _, index, _ = corpus
+    c = documents.concepts("flambée de diphtérie")
+    assert ("flambee", "outbreak", "outbreaks", "epidemic", "flambees", "epidemie", "epidemies") in c and any("diphtheria" in x for x in c)
+    assert documents._holds("seuils epidemiques", "seuil") and not documents._holds("cas", "case") and documents._holds("taux de letalite", "taux de letalite")
+    # "méningite" and "décès" together: the yearbook passage, which holds both, comes before passages with one of them.
+    hits = documents.search("décès de méningite", path=index, limit=10)
+    assert hits[0]["doc_id"] == "FIX-003"
+    assert len({(h["doc_id"], h["page"]) for h in hits}) == len(hits)
