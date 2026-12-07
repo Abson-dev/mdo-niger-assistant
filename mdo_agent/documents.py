@@ -24,6 +24,7 @@ import os
 import re
 import sqlite3
 import unicodedata
+from contextlib import closing
 from functools import cache
 from pathlib import Path
 
@@ -67,7 +68,7 @@ def manifest_path(folder: Path | None = None) -> Path:
 
 def fts5_available() -> bool:
     try:
-        with sqlite3.connect(":memory:") as c:
+        with closing(sqlite3.connect(":memory:")) as c:
             c.execute(f"CREATE VIRTUAL TABLE t USING fts5(x, tokenize='{TOKENIZER}')")
         return True
     except sqlite3.OperationalError:
@@ -247,7 +248,7 @@ def index_info(path: Path | None = None) -> dict | None:
         con = connect(path)
         if con is None:
             return None
-        with con:
+        with closing(con):
             meta = {r["key"]: r["value"] for r in con.execute("SELECT key, value FROM meta")}
     except sqlite3.Error:
         return None
@@ -285,7 +286,7 @@ def search(query: str, language: str = "", organisation: str = "", year_from: in
         args.append(int(year_to))
     sql = (f"SELECT p.doc_id, p.page, p.text, bm25(passages, 0, 0, 0, 0.5, 0, 2.0, 1.0) AS score FROM passages p WHERE {' AND '.join(where)} "
            "ORDER BY score LIMIT 200")
-    with con:
+    with closing(con):
         try:
             rows = con.execute(sql, args).fetchall()
         except sqlite3.OperationalError as e:
@@ -315,7 +316,7 @@ def catalogue(topic: str = "", organisation: str = "", language: str = "", path:
     con = connect(path)
     from_index = con is not None
     if from_index:
-        with con:
+        with closing(con):
             rows = [dict(r) for r in con.execute("SELECT * FROM documents ORDER BY id")]
     else:
         with open(manifest_path(), encoding="utf-8", newline="") as f:

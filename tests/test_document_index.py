@@ -4,6 +4,7 @@ The real PDFs are never in the repository and never in CI."""
 import csv
 import sqlite3
 import subprocess
+from contextlib import closing
 
 import make_demo_documents as fixtures
 import pytest
@@ -26,7 +27,7 @@ def test_the_build_indexes_text_files_and_pdfs_and_records_its_version(corpus):
     info = documents.index_info(index)
     assert info["documents"] == 5 and info["passages"] == stats["passages"] and len(info["manifest_fingerprint"]) == 12
     assert info["built_at"].startswith("20")
-    with sqlite3.connect(index) as con:
+    with closing(sqlite3.connect(index)) as con:
         meta = dict(con.execute("SELECT key, value FROM meta"))
         assert meta["tokenizer"] == "unicode61 remove_diacritics 2" and meta["manifest_fingerprint"] == bdi.sha256(folder / "manifest.csv")
         # The hand-written PDF went through pypdf: its text is in the index.

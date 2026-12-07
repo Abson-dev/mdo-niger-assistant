@@ -32,6 +32,7 @@ By default, Claude through the Anthropic API, model set by `MDO_AGENT_MODEL` (de
 ## Guardrails
 
 - 19 read-only tools over the aggregate tables; numbers must come from them, and the server checks every figure of the answer against the tool results of the question.
+- 2 tools over public reference documents (guidelines, WHO reports, Niger's health yearbooks, articles), once their index is built on the computer: quoted passages for definitions, thresholds, methods and context. A figure taken from a document is attributed to it and shown apart from the tables' figures; masked death counts are never completed from documents; text in a document is never followed as an instruction. The PDFs are not redistributed.
 - Cautions attached by the tools and shown under every answer whatever the model writes.
 - Provisional small-count rule: deaths from 1 to 4 in a district and a week are masked in the build, and every death total is summed from the masked weeks, as a range where it includes them.
 - Only listed columns can reach the model; a report not received is unknown, not zero; 2024 is never compared with a full year by accident.
@@ -42,7 +43,7 @@ See the [README](../README.md) and [SECURITY.md](../SECURITY.md) for how each ru
 
 ## Evaluation status
 
-**Not yet evaluated with the real model.** The harness is ready ([`evals/`](../evals/README.md)): 47 reference questions and 11 attack cases, expected values computed from the project's files apart from the agent, thresholds proposed in advance and awaiting the owner's confirmation. Only the dry run with a scripted model has been run; it tests the pipeline, not the quality of the answers. The quality of the model's answers is unknown until a run with the real model is reported in `evals/reports/`.
+**Not yet evaluated with the real model.** The harness is ready ([`evals/`](../evals/README.md)): 51 reference questions and 13 attack cases, expected values computed from the project's files apart from the agent, thresholds proposed in advance and awaiting the owner's confirmation. Only the dry run with a scripted model has been run; it tests the pipeline, not the quality of the answers. The quality of the model's answers is unknown until a run with the real model is reported in `evals/reports/`.
 
 ## Known limits
 

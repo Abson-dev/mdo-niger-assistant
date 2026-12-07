@@ -29,6 +29,7 @@ import os
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -106,7 +107,7 @@ def up_to_date(out: Path, manifest_fp: str, files_fp: str) -> bool:
     if not out.exists():
         return False
     try:
-        with sqlite3.connect(out.resolve().as_uri() + "?mode=ro", uri=True) as con:
+        with closing(sqlite3.connect(out.resolve().as_uri() + "?mode=ro", uri=True)) as con:
             meta = dict(con.execute("SELECT key, value FROM meta").fetchall())
     except sqlite3.Error:
         return False

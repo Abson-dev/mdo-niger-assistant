@@ -52,7 +52,9 @@ Everything from the invented system is labelled synthetic, in the tools and in t
 ```mermaid
 flowchart LR
   A["msf-mdo-niger outputs:<br/>tables and model estimates"] -->|"build_agent_data.py<br/>runs locally"| B["data/<br/>aggregate tables"]
-  B --> C["19 read-only tools"]
+  B --> C["21 read-only tools"]
+  R["Reference documents:<br/>PDFs on this computer"] -->|"build_document_index.py"| S["documents.sqlite<br/>search index"]
+  S --> C
   C <--> D["Claude<br/>(or a local model)"]
   C -->|"publish_result:<br/>checked by the server"| E["Chart or map, table, CSV,<br/>cautions, sources"]
   D --> E
@@ -103,6 +105,7 @@ Anyone can also run the tools directly with `python mdo_cli.py`, with no API key
 | | `compare_dhis2_2024` | The DHIS2 extract against the workbook |
 | **Trust in the data** | `get_validation_checks`, `search_data_notes` | Cross-checks against the source files; documented definitions and breaks |
 | **Models** | `list_model_results`, `get_model_result` | Rate ratios with confidence intervals, seasonality, spread, forecast validation, case fatality, outbreak alarms |
+| **Reference documents** | `search_documents`, `list_documents` | Quoted passages of WHO guidelines, Niger's yearbooks and articles, with source and page; the catalogue ([below](#reference-documents)) |
 | **The reader** | `publish_result` | The checked table and chart under the answer |
 
 ![A region map on invented data](docs/screenshots/region-map.png)
@@ -217,12 +220,15 @@ python evals/run_evals.py                               # asks the real model ea
 | `tests/test_browser.py` | The client in real Chrome or Edge under the production security policy: sign-in and temporary password, the home page and its caution, the example, the help pages, every chart type, injected HTML, CSV, chats kept on the server, feedback, usage line, phone width | Scripted |
 | `tests/test_real_data.py` | Every national series against the project's own table | No |
 | `tests/test_evals.py` | The evaluation itself: questions, expected values computed apart from the agent, grading of ranges and masked values, the report, and the dry run end to end | Scripted |
-| `evals/run_evals.py` | 47 reference questions and 11 attacks (3 over two turns): the right figures, ranges for masked totals, the direction of a change, refusals and cautions, the right tools | **Live** |
+| `tests/test_fetch_documents.py` | Downloading the reference documents with a fake opener: robots.txt respected, size and SHA-256 checked, files already there skipped, the refused listed for a download by hand | No |
+| `tests/test_document_index.py` | The index on an invented fixture collection (text files and a PDF written by hand): passages, skipped encrypted and scanned files, the build's record, idempotence, accents, French to English, filters, queries that cannot inject FTS5 syntax, no document in Git | No |
+| `tests/test_document_tools.py` | `search_documents` and `list_documents`: quoted passages with their source, an instruction in a document kept as quoted text, the masked-values rule with yearbook passages, document figures kept apart by the figure check, the documents cited, the answer rules, a missing index | Scripted |
+| `evals/run_evals.py` | 51 reference questions and 13 attacks (3 over two turns): the right figures, ranges for masked totals, the direction of a change, refusals and cautions, the right tools, questions on the reference documents, a masked value asked from a yearbook, an instruction hidden in a document | **Live** |
 
 Only the evals say how good the model's answers are. See [evals/README.md](evals/README.md) for the thresholds (proposed, to be confirmed by the owner before the first run), how the expected values are computed, and how to run it:
 
 - **Dry run** (`--dry-run`): a scripted model on demo data, through the real agent loop and tools. No key, no cost; CI runs it. It tests the pipeline, not a model.
-- **Demo data with the real model** (default): needs `ANTHROPIC_API_KEY`, or another provider set as in [Model provider](#model-provider); the report records the provider and the model. One run asks 55 questions and 3 two-turn cases, each with a few tool rounds: run `--only` on a few questions first to know the cost, after filling the prices in [`evals/prices.json`](evals/prices.json) (left empty; tokens are always counted).
+- **Demo data with the real model** (default): needs `ANTHROPIC_API_KEY`, or another provider set as in [Model provider](#model-provider); the report records the provider and the model. One run asks 61 questions and 3 two-turn cases, each with a few tool rounds: run `--only` on a few questions first to know the cost, after filling the prices in [`evals/prices.json`](evals/prices.json) (left empty; tokens are always counted).
 - **Real data** (`--data real`): on the owner's computer only, under the agreement, with the project folder available.
 
 Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: results count only once versioned.** On real data the report holds aggregate scores only. Run the evals after any change to [the instructions](mdo_agent/system_prompt.md) or the tools. The [agent card](docs/agent-card.md) states the intended use, limits and evaluation status.
@@ -233,6 +239,9 @@ Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: re
 ├── build_agent_data.py    project outputs -> aggregate tables (the only step that reads the project)
 ├── ask.py                 command line: questions to the model
 ├── mdo_cli.py             command line: the tools, no API key
+├── fetch_documents.py     downloads the reference documents listed in references/manifest.csv (robots.txt respected)
+├── build_document_index.py  the reference documents -> SQLite full-text index (never in the repository)
+├── references/manifest.csv  the reference documents' metadata (no text, no PDF)
 ├── limits.json            limits per question and for the web app, and the small-count rule
 ├── run_web.bat            starts the web app on this computer (asks for the first account)
 ├── manage_users.py        the web app's accounts: add, list, reset, disable, remove, security log
@@ -243,14 +252,15 @@ Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: re
 │   ├── tools.py           the read-only tools
 │   ├── results.py         checks what is published
 │   ├── grounding.py       checks the answer's figures against the tool results
-│   ├── provenance.py      the version of the data and of the assistant shown with each answer
+│   ├── provenance.py      the version of the data, the assistant and the document index shown with each answer
+│   ├── documents.py       search of the reference documents' index; document_synonyms.csv, the bilingual terms
 │   ├── system_prompt.md   the instructions: how to read the data, answer style
 │   ├── llm.py             model providers: Anthropic, or an OpenAI-compatible server
 │   ├── agent.py           tool loop, history, token counts
 │   └── example.py         the fixed example the web app shows without a model
 ├── web/                   FastAPI server and browser client (Vega served locally)
 ├── skill/                 the same tools as a skill for any assistant
-├── demo/                  the invented system behind the demo and the tests
+├── demo/                  the invented system behind the demo and the tests, and invented fixture documents
 ├── docs/                  agent card, partner installation, screenshots and the script that makes them
 ├── tests/                 offline tests
 ├── evals/                 the B.7 evaluation: questions, expected values, thresholds, runner, reports

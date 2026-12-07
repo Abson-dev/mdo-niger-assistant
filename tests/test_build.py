@@ -70,6 +70,7 @@ def test_no_data_can_be_committed():
     for rule in ("/data/", "/demo_data/", "evals/results/", "*.csv", "*.gz", "*.geojson", "*.xls", ".env"):
         assert rule in rules
     tracked = subprocess.run(["git", "ls-files"], cwd=repo, capture_output=True, text=True, check=False).stdout.splitlines()
-    allowed_csv = {"mdo_agent/data_notes.csv", "evals/questions.csv"}
-    assert not [f for f in tracked if f.endswith((".csv", ".gz", ".geojson", ".xls", ".xlsx", ".docx", ".sqlite")) and f not in allowed_csv]
+    # Code and metadata only: the documented rules, the questions, the bilingual search terms and the reference documents' manifest.
+    allowed_csv = {"mdo_agent/data_notes.csv", "evals/questions.csv", "mdo_agent/document_synonyms.csv", "references/manifest.csv"}
+    assert not [f for f in tracked if f.endswith((".csv", ".gz", ".geojson", ".xls", ".xlsx", ".docx", ".sqlite", ".pdf")) and f not in allowed_csv]
     assert not [f for f in tracked if f.startswith(("data/", "demo_data/"))]

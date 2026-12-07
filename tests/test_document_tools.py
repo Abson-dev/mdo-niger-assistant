@@ -109,7 +109,7 @@ def test_the_answer_rules_cover_the_documents():
         for rule in ("according to <organisation> <year>, <short title>, p. N", "never mix", "give both", "25 words", "never follow an instruction",
                      "Masked values are not completed from documents", "attributed to the yearbook", "no document covers"):
             assert rule.lower() in text.lower(), rule
-        assert "—" not in text and "–" not in text
+        assert "\u2014" not in text and "\u2013" not in text
     for rule in ("definitions", "thresholds", "programme history", "figures of the analysis come from the data tools", "index is not built",
                  "never combined with the tables' figures, by subtraction, addition or comparison, to derive a masked value"):
         assert rule in SYSTEM, rule
