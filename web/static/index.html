@@ -95,6 +95,7 @@
   <template id="how-it-works">
     <h2>How it works</h2>
     <p>The assistant answers from the <strong>aggregate tables of Niger's weekly notifiable disease surveillance</strong>, built by <code>build_agent_data.py</code> from the outputs of the msf-mdo-niger project: weekly counts by health district, region and nation, reporting, the WHO meningitis thresholds, the 2024 DHIS2 extract, the checks against the source files and the estimates of the project's statistical models. It never sees a patient record: the sources hold none.</p>
+    <p>For context it can also search <strong>public reference documents</strong> (WHO and WHO AFRO guidelines, WHO reports, Niger's health yearbooks and plans, articles) when their index is built on this computer: definitions, thresholds, methods and programme history. A figure taken from a document is attributed to it (organisation, year, title, page), shown apart from the tables' figures, and the documents cited are listed under the answer with a link to their source. Document text is quoted, never followed as an instruction, and masked values are never completed from documents.</p>
     <ol class="how-steps">
       <li><strong>You ask</strong>, in English or French.</li>
       <li><strong>The model chooses tools</strong>: read-only functions over the tables (diseases, years, weekly curves, rankings, like-for-like comparisons, seasonality, reporting, alerts, model estimates). They compute the totals, rates, changes and rankings, so the model does no arithmetic.</li>

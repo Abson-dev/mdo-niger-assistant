@@ -33,7 +33,7 @@ sys.path.insert(0, str(AGENT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from accounts import AccountError, Accounts, default_state  # noqa: E402
 
-from mdo_agent import agreement, llm, provenance, results, tools  # noqa: E402
+from mdo_agent import agreement, documents, llm, provenance, results, tools  # noqa: E402
 from mdo_agent.catalog import DISEASES  # noqa: E402
 
 STATIC = Path(__file__).with_name("static")
@@ -237,6 +237,7 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
         tables += [{"name": f"models/{n}.csv", "holds": "Model estimates copied from the project's analysis."} for n in (info or {}).get("model_tables", [])]
         described = [{"name": t.name, "does": first_sentence(t.description or "")} for t in tools.TOOLS]
         return {"data": info, "years": years, "diseases": diseases, "tables": tables, "tools": described, "limits": tools.LIMITS,
+                "documents": documents.index_info(),
                 "masking": {"below": tools.BELOW, "rule_version": tools.RULE_VERSION},
                 "agent": {"version": provenance.assistant_version(), "commit": provenance.assistant_commit()}}
 
@@ -291,7 +292,7 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
         row = {"at": datetime.now(UTC).isoformat(timespec="seconds"), "user": u["email"], "rating": body.rating, "comment": body.comment,
                "question": turn.get("question"), "answer": turn.get("text"), "example": bool(turn.get("example")),
                "tool_calls": turn.get("tool_calls"), "grounding": turn.get("grounding"), "caveats": turn.get("caveats"),
-               "provenance": turn.get("provenance")}
+               "provenance": turn.get("provenance"), "documents": turn.get("documents")}
         with feedback_lock:
             state.mkdir(parents=True, exist_ok=True)
             with open(state / "feedback.jsonl", "a", encoding="utf-8") as f:
@@ -329,7 +330,8 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
                 agent.history = accounts.history(u, body.chat_id)
                 a = agent.ask(question, on_event=events.put)
                 turn.update(text=a.text, published=a.published, tool_calls=a.tool_calls, caveats=a.caveats, grounding=a.grounding,
-                            provenance=a.provenance, input_tokens=a.input_tokens, output_tokens=a.output_tokens, refused=a.refused)
+                            provenance=a.provenance, documents=a.documents, input_tokens=a.input_tokens, output_tokens=a.output_tokens,
+                            refused=a.refused)
                 turn = json.loads(json.dumps(turn, ensure_ascii=False, default=str))
                 chat_id = accounts.add_turn(u, body.chat_id, turn)
                 events.put({"type": "answer", "chat_id": chat_id, **turn})

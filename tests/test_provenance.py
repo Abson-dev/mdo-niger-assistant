@@ -69,11 +69,21 @@ def test_tables_built_before_hold_no_fingerprint_and_say_so():
 
 def test_the_provenance_holds_names_dates_hashes_and_versions_only():
     pv = tools.answer_provenance()
-    assert set(pv) == {"data", "assistant"} and set(pv["assistant"]) == {"version", "commit"}
+    assert set(pv) == {"data", "assistant", "documents"} and set(pv["assistant"]) == {"version", "commit"}
+    assert pv["documents"] == {"index": "not built"}  # no index of the reference documents in the tests' data folder
     assert set(pv["data"]) == {"mode", "built_at", "source_fingerprint", "built_by_commit", "mask_rule_version", "coverage"}
     assert pv["data"]["mode"] == "demo" and re.fullmatch(r"[0-9a-f]{12}", pv["data"]["source_fingerprint"])
     line = provenance.describe(pv)
     assert line.startswith("Data: demo tables (synthetic), 2015-2024 (2024 to week 43), built ") and "Assistant 0.1.0, commit " in line
+
+
+def test_the_provenance_names_the_document_index_when_there_is_one():
+    pv = provenance.for_answer(None, {"built_at": "2026-12-07T05:00:00+00:00", "manifest_fingerprint": "abcdef123456", "documents": 160, "skipped": 5,
+                                      "passages": 41000})
+    assert pv["documents"] == {"index": "built", "built_at": "2026-12-07T05:00:00+00:00", "manifest_fingerprint": "abcdef123456", "documents": 160,
+                               "passages": 41000}
+    pv["data"] = provenance.data_version({"built_at": "2026-12-01", "first_year": 2015, "last_year": 2024})
+    assert provenance.describe(pv).endswith(" · Documents: index built 2026-12-07, manifest abcdef123456, 160 documents")
 
 
 # ---- The period of each table ------------------------------------------------------------------------------------------

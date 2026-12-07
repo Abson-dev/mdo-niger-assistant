@@ -14,6 +14,7 @@ dependencies:
       - anthropic==2.17.0
       - fastapi==0.165.1    # web app (web)
       - uvicorn==0.55.0
+      - pypdf==7.3.0        # text of the reference documents (build_document_index.py)
       - httpx==0.29.0       # the OpenAI-compatible provider (local model servers), and tests of the web app
       - playwright==1.65.3  # tests of the browser client, with the Chrome or Edge already on the machine
       - ruff==0.17.6

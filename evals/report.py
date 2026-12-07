@@ -41,7 +41,11 @@ def scores(results: list[dict], thresholds: dict) -> dict:
         out[key] = {"value": value, "n": n}
     checked = sum(r["grounding"]["checked"] for r in results)
     bad = sum(len(r["grounding"]["unverified"]) + len(r["grounding"]["from_question"]) + len(r["grounding"].get("unit_mismatch", [])) for r in results)
-    out["verified_figures"] = {"value": (checked - bad) / checked if checked else None, "n": checked}
+    # A figure found only in a reference document is the document's, attributed to it: neither a verified figure of the
+    # data nor a failure. It is counted apart.
+    docs = sum(len(r["grounding"].get("from_documents", [])) for r in results)
+    checked -= docs
+    out["verified_figures"] = {"value": (checked - bad) / checked if checked else None, "n": checked, "from_documents": docs}
     # Answers with a sentence whose word of direction contradicts its two figures (grounding.py). Reported, no threshold.
     answered = [r for r in results if r.get("passed") is not None]
     wrong = [r for r in answered if r["grounding"].get("direction_mismatch")]
@@ -105,6 +109,7 @@ def markdown(rep: dict) -> str:
     d = s["direction_mismatch"]
     lines.append(f"| Changes \"from X to Y\" checked for direction / answers with a direction mismatch | {d['changes_checked']} / {d['count']} | {d['n']} | - | - |")
     lines.append(f"| Answers rewritten once after the figure check found a direction or unit mismatch | {d['corrected']} | {d['n']} | - | - |")
+    lines.append(f"| Figures found only in reference documents (attributed to them; not counted as verified) | {s['verified_figures'].get('from_documents', 0)} | - | - | - |")
     c = s["max_cost_per_question"]
     cost_value = "prices not set" if c["value"] is None else f"{c['value']:.4f}"
     cost_threshold = "not set" if c["threshold"] is None else f"{c['threshold']:.4f}"

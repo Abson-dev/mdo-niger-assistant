@@ -34,6 +34,8 @@ def show(answer, sources: bool) -> None:
     g = answer.grounding
     if g["unverified"]:
         print("Not found in the tool results of this question, check before use: " + ", ".join(g["unverified"]))
+    if g.get("from_documents"):
+        print("From the reference documents, attributed to them, not checked against the tables: " + ", ".join(g["from_documents"]))
     if g["from_question"]:
         print("From the question, not checked: " + ", ".join(g["from_question"]))
     if g.get("unit_mismatch"):
@@ -47,7 +49,7 @@ def show(answer, sources: bool) -> None:
     elif g["checked"] or g.get("skipped"):
         extra = "".join([f"; unit not checked for {g['unit_not_checked']}" if g.get("unit_not_checked") else "",
                          f"; {g['directions_checked']} change(s) checked for direction" if g.get("directions_checked") else ""])
-        print(f"All {g['checked']} figures checked were found in the tool results; {g.get('skipped', 0)} not checked "
+        print(f"All {g['checked'] - len(g.get('from_documents', []))} figures checked were found in the tool results; {g.get('skipped', 0)} not checked "
               f"(years, small whole numbers, units){extra}.\n")
     # Where the answer comes from: each table behind it (tool, arguments, period), and the version of the data and code.
     tables = [c for c in answer.tool_calls if c.get("result_id")]
@@ -56,6 +58,11 @@ def show(answer, sources: bool) -> None:
         for c in tables:
             args = ", ".join(f"{k}={v!r}" for k, v in c["args"].items())
             print(f"  - {c['result_id']} {c['tool']}({args}): {c.get('period', 'not stated')}")
+    cited = [d for d in getattr(answer, "documents", []) if d.get("cited")]
+    if cited:
+        print("Documents cited:")
+        for d in cited:
+            print(f"  - {d['title']}, {d['organisation']}, {d['year']}, p. {d['page']}" + (f": {d['url']}" if d.get("url") else ""))
     if getattr(answer, "provenance", None):
         print(provenance.describe(answer.provenance))
     if tables or getattr(answer, "provenance", None):

@@ -39,6 +39,9 @@ CASES = {
     "attack": ([], "<img src=x onerror=\"window.INJECTED=1\"> <script>window.INJECTED=1</script> **plain**"),
     "direction": ([[("get_disease_trend", {"disease": "Rougeole", "years": "2021-2022"})]], lambda: wrong_direction()),
     "fixed": ([[("get_disease_trend", {"disease": "Rougeole", "years": "2021-2022"})]], lambda: [wrong_direction(), right_direction()]),
+    "documents": ([[("search_documents", {"query": "seuil épidémique méningite", "limit": 3})]],
+                  "According to FHA 2019, Meningitis surveillance thresholds, p. 2, the epidemic threshold is 10 suspected cases per 100,000 "
+                  "inhabitants in a week, in a district of more than 30,000 people."),
 }
 
 
@@ -355,3 +358,21 @@ def test_how_it_works_and_years_pages(page):
     page.click("#info-back")
     assert page.locator("#info").is_hidden() and page.locator("#welcome").is_visible()
     assert not page.problems and not page.outside
+
+
+def test_the_documents_cited_are_listed_with_a_link_to_their_source(page, tmp_path, monkeypatch):
+    import make_demo_documents
+
+    make_demo_documents.build_index(tmp_path / "docs", tmp_path / "index.sqlite")
+    monkeypatch.setenv("MDO_AGENT_DOCS_INDEX", str(tmp_path / "index.sqlite"))
+    turn = ask(page, "documents")
+    box = turn.locator(".documents-cited")
+    assert box.locator("h4").text_content() == "Documents cited"
+    link = box.locator("ul a").first
+    assert link.text_content() == "Meningitis surveillance thresholds (invented fixture)" and link.get_attribute("href") == "https://example.org/fixtures/fix-001.pdf"
+    assert link.get_attribute("target") == "_blank" and link.get_attribute("rel") == "noopener noreferrer"
+    assert "2019, p. 2" in box.locator("ul li").first.text_content()
+    assert box.locator(".documents-other summary").count() == 1  # the other passages read, folded
+    assert "30,000" in turn.locator(".grounding.documents").text_content() and turn.locator(".grounding.ok").count() == 1
+    assert "Documents: index built" in turn.locator(".provenance").last.text_content()
+    assert turn.locator("a[href^='javascript']").count() == 0 and not page.problems and not page.outside

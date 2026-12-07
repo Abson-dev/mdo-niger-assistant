@@ -73,9 +73,20 @@ def data_version(info: dict | None) -> dict:
             "coverage": coverage or "unknown"}
 
 
-def for_answer(info: dict | None) -> dict:
-    """What each answer shows of its provenance, besides the tool calls (each with its period)."""
-    return {"data": data_version(info), "assistant": {"version": assistant_version(), "commit": assistant_commit()}}
+def documents_version(docs: dict | None) -> dict:
+    """The version of the reference documents' index (mdo_agent/documents.py): build date, fingerprint of the manifest,
+    number of documents and passages; or that it is not built."""
+    if not docs:
+        return {"index": "not built"}
+    return {"index": "built", "built_at": docs.get("built_at", "unknown"), "manifest_fingerprint": docs.get("manifest_fingerprint") or "not recorded",
+            "documents": docs.get("documents", 0), "passages": docs.get("passages", 0)}
+
+
+def for_answer(info: dict | None, docs: dict | None = None) -> dict:
+    """What each answer shows of its provenance, besides the tool calls (each with its period): the tables, the
+    assistant and the reference documents' index."""
+    return {"data": data_version(info), "assistant": {"version": assistant_version(), "commit": assistant_commit()},
+            "documents": documents_version(docs)}
 
 
 def _years_text(years: list[int]) -> str:
@@ -122,5 +133,9 @@ def describe(pv: dict | None) -> str:
     d, a = pv["data"], pv.get("assistant", {})
     mode = {"demo": "demo tables (synthetic)", "real": "real tables"}.get(d["mode"], "tables")
     rule = f", small-count rule v{d['mask_rule_version']}" if d.get("mask_rule_version") else ""
-    return (f"Data: {mode}, {d['coverage']}, built {str(d['built_at'])[:10]} from project outputs {d['source_fingerprint']}{rule}"
+    line = (f"Data: {mode}, {d['coverage']}, built {str(d['built_at'])[:10]} from project outputs {d['source_fingerprint']}{rule}"
             f" · Assistant {a.get('version', 'unknown')}, commit {a.get('commit', 'unknown')}")
+    docs = pv.get("documents") or {}
+    if docs.get("index") == "built":
+        line += f" · Documents: index built {str(docs['built_at'])[:10]}, manifest {docs['manifest_fingerprint']}, {docs['documents']} documents"
+    return line

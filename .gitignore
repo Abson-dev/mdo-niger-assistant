@@ -8,6 +8,9 @@ agreement.local.json
 *.csv
 !mdo_agent/data_notes.csv
 !evals/questions.csv
+# The reference documents' metadata (no text), and the bilingual search terms
+!references/manifest.csv
+!mdo_agent/document_synonyms.csv
 *.gz
 *.geojson
 *.xls
@@ -15,6 +18,9 @@ agreement.local.json
 *.docx
 *.shp
 *.sqlite
+*.pdf
+# The reference documents (PDFs) and their search index: never in the repository (see README, Reference documents)
+/documents/
 output/
 .env
 .Renviron

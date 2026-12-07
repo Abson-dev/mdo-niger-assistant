@@ -46,6 +46,9 @@ class Answer:
     # Of input_tokens (which counts every input token), those read from or written to the prompt cache: the evals price them apart.
     cache_read_tokens: int = 0
     cache_creation_tokens: int = 0
+    # The passages of reference documents returned in this question, one per document and page, each marked cited when
+    # the answer refers to it (documents.cited): title, organisation, year, page, link to the source.
+    documents: list[dict] = field(default_factory=list)
 
 
 def tool_specs() -> list[dict]:
@@ -120,10 +123,11 @@ class MdoAgent:
                 # A question that uses up its time or its tool rounds says so rather than end on nothing.
                 text = (text + "\n\n[Stopped at the limit for one question: narrow it and ask again.]").strip()
         # Every figure must come from this question's tool results. Neither the question, the earlier turns (sent back
-        # by the browser), nor the instructions count as sources.
+        # by the browser), nor the instructions count as sources; a figure found only in the reference documents'
+        # passages is shown apart, as the documents' own.
         checked = grounding.empty()
         if text and not refused:
-            checked = grounding.check(text, list(tools.OUTPUTS), question)
+            checked = grounding.check(text, list(tools.OUTPUTS), question, list(tools.DOC_OUTPUTS))
             # A stated change or a unit that contradicts the tool results: the model corrects its answer, once, if the
             # question has a model call and time left. The check shown is that of the answer kept.
             fix = grounding.problems(checked)
@@ -135,12 +139,12 @@ class MdoAgent:
                     f({"type": "tool", "n": len(tools.TRACE), **tools.TRACE[-1]})
                 if corrected:
                     text = corrected
-                    checked = {**grounding.check(text, list(tools.OUTPUTS), question), "corrected": True}
+                    checked = {**grounding.check(text, list(tools.OUTPUTS), question, list(tools.DOC_OUTPUTS)), "corrected": True}
         # Keep only the question and the final answer in the history (append-only).
         self.history += [{"role": "user", "content": question}, {"role": "assistant", "content": text or "(no text)"}]
         published = tools.PUBLISHED[0] if tools.PUBLISHED else results.default_publication(tools.RESULTS, tools.LIMITS, tools.regions())
         return Answer(text, list(tools.TRACE), usage.input_tokens, usage.output_tokens, refused, published, list(tools.CAVEATS), checked,
-                      tools.answer_provenance(), usage.cache_read_tokens, usage.cache_creation_tokens)
+                      tools.answer_provenance(), usage.cache_read_tokens, usage.cache_creation_tokens, tools.cited_documents(text))
 
     def _correct(self, messages: list[dict], text: str, fix: list[str], specs: list[dict], deadline: float, usage: llm.Usage) -> str | None:
         """Ask the model once to correct the sentences the check found wrong. Returns the new answer, or None when the

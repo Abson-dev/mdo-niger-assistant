@@ -210,7 +210,7 @@ def test_model_results(rows):
 def test_every_tool_is_read_only_and_described():
     for t in tools.TOOLS:
         assert t.description and t.input_schema["type"] == "object"
-    assert len({t.name for t in tools.TOOLS}) == len(tools.TOOLS) == 19
+    assert len({t.name for t in tools.TOOLS}) == len(tools.TOOLS) == 21
 
 
 def test_synthetic_data_says_so(rows):

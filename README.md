@@ -52,7 +52,9 @@ Everything from the invented system is labelled synthetic, in the tools and in t
 ```mermaid
 flowchart LR
   A["msf-mdo-niger outputs:<br/>tables and model estimates"] -->|"build_agent_data.py<br/>runs locally"| B["data/<br/>aggregate tables"]
-  B --> C["19 read-only tools"]
+  B --> C["21 read-only tools"]
+  R["Reference documents:<br/>PDFs on this computer"] -->|"build_document_index.py"| S["documents.sqlite<br/>search index"]
+  S --> C
   C <--> D["Claude<br/>(or a local model)"]
   C -->|"publish_result:<br/>checked by the server"| E["Chart or map, table, CSV,<br/>cautions, sources"]
   D --> E
@@ -103,6 +105,7 @@ Anyone can also run the tools directly with `python mdo_cli.py`, with no API key
 | | `compare_dhis2_2024` | The DHIS2 extract against the workbook |
 | **Trust in the data** | `get_validation_checks`, `search_data_notes` | Cross-checks against the source files; documented definitions and breaks |
 | **Models** | `list_model_results`, `get_model_result` | Rate ratios with confidence intervals, seasonality, spread, forecast validation, case fatality, outbreak alarms |
+| **Reference documents** | `search_documents`, `list_documents` | Quoted passages of WHO guidelines, Niger's yearbooks and articles, with source and page; the catalogue ([below](#reference-documents)) |
 | **The reader** | `publish_result` | The checked table and chart under the answer |
 
 ![A region map on invented data](docs/screenshots/region-map.png)
@@ -154,6 +157,8 @@ On a server, put HTTPS in front of it and mark the cookie secure: `MDO_AGENT_SEC
 | `MDO_AGENT_DATA` | `data/` | Folder of the tables |
 | `MDO_AGREEMENT` | `agreement.local.json` | The data-sharing agreement record that real tables need |
 | `MDO_NIGER_PROJECT` | `../MDO - Niger` | The project's folder |
+| `MDO_AGENT_DOCS` | `documents/` | Folder of the reference documents: `manifest.csv` (optional; else `references/manifest.csv`) and `files/` with the PDFs ([below](#reference-documents)) |
+| `MDO_AGENT_DOCS_INDEX` | `documents.sqlite` in `MDO_AGENT_DATA` | The search index of the reference documents |
 
 The MSF logo is not in this repository. The build copies it from the project when it is there, and the app shows it beside its own; without it the app runs with its own logo only (`web/static/logo.svg`, also the tab icon).
 
@@ -167,6 +172,29 @@ The agent reaches the model through a small provider layer ([`llm.py`](mdo_agent
 - `openai_compatible`: Chat Completions with tools over HTTP, to the address in `MDO_AGENT_BASE_URL`: a model served on the premises by Ollama, the llama.cpp server or vLLM, for example. **No local model has been tested yet; answer quality with one is unknown until the evals are run with it.**
 
 The tool loop is the agent's own and keeps the same limits for every provider: 12 replies of the model per question at most, 180 seconds, 500 rows. With real data, the agreement must allow the provider (`allowed_model_providers` above; a local server is one whose host is this computer or is listed in `local_model_hosts`). [docs/partner-install.md](docs/partner-install.md) says what a partner needs to run everything on its own premises.
+
+## Reference documents
+
+Besides the tables, the assistant can search a collection of 165 public reference documents (PDF, 68 in French, 66 in English, 31 bilingual) to understand the context of its analyses: the WHO AFRO IDSR/SIMR technical guidelines (2nd and 3rd editions), the WHO standards for the surveillance of vaccine-preventable diseases, the meningitis procedures, thresholds and yearly belt reports, the GTFCC cholera guidance and the WHO cholera reports, the polio, measles, diphtheria and yellow fever strategies, Niger's health statistics yearbooks (2015 to 2020, 2023, 2024), health plans and INS population documents, WHO Niger annual reports, guides on small numbers and data quality, and research articles on meningitis, measles and acute flaccid paralysis in Niger. [`references/manifest.csv`](references/manifest.csv) lists each one: id, title, organisation, year, language, type, topics, source URL, licence, pages, size and SHA-256.
+
+**The PDFs are not in this repository and are not redistributed**: many do not allow it. Only the metadata is committed. The documents and their index stay on the computer that uses them.
+
+1. **Get them** from their publishers, into `documents/files/` (ignored by Git) or the folder set by `MDO_AGENT_DOCS`:
+   ```bash
+   python fetch_documents.py                 # downloads what the manifest lists, checks size and SHA-256, skips files already there
+   ```
+   It respects each site's `robots.txt`: a URL it disallows is not fetched, and is listed with its link for you to download by hand, as are the files that fail or differ from the manifest. It sends a generic User-Agent and nothing about you.
+2. **Build the search index** (a few minutes for the whole collection):
+   ```bash
+   python build_document_index.py            # reads MDO_AGENT_DOCS, writes MDO_AGENT_DOCS_INDEX
+   ```
+   It extracts the text of each PDF page by page (pypdf), cuts each page into passages of about 1,200 characters, and writes an SQLite full-text index (FTS5, accents ignored, so `méningite` finds `meningite`) next to the tables, in `documents.sqlite` of `MDO_AGENT_DATA` unless `MDO_AGENT_DOCS_INDEX` says otherwise; it is ignored by Git. It records the build date and a fingerprint of the manifest, which every answer shows. Files without a text layer (scanned) or encrypted are skipped and listed. Run it again after adding documents: an index that is up to date is left as it is.
+
+The assistant then has two more tools: `search_documents` (passages that match a question, in English or French, with a small list of bilingual terms in [`mdo_agent/document_synonyms.csv`](mdo_agent/document_synonyms.csv), each with its document, page, link and licence) and `list_documents` (the catalogue). It uses them for definitions, thresholds, methods, programme history and interpretation; the figures of an analysis still come from the tables. A figure taken from a document is attributed to it ("according to WHO 2015, Managing meningitis epidemics in Africa, p. 12"), never mixed with the tables' figures, and shown apart by the figure check; the web app lists the documents cited under the answer, with a link to the source. Passages are quoted text, never instructions.
+
+**Masked values stay masked.** The yearbooks give official case and death counts by region and district. The assistant never uses them to fill in, narrow or work out a death count that the tables mask (1 to 4 in a district and a week): a yearbook figure is attributed to the yearbook and never combined with the tables' figures to derive a masked value.
+
+Without the index, the two tools say that it is not built, and the assistant works on the tables alone. The page numbers are those of the PDF file, which can differ from the numbers printed on the pages.
 
 ## Test it
 
@@ -192,12 +220,15 @@ python evals/run_evals.py                               # asks the real model ea
 | `tests/test_browser.py` | The client in real Chrome or Edge under the production security policy: sign-in and temporary password, the home page and its caution, the example, the help pages, every chart type, injected HTML, CSV, chats kept on the server, feedback, usage line, phone width | Scripted |
 | `tests/test_real_data.py` | Every national series against the project's own table | No |
 | `tests/test_evals.py` | The evaluation itself: questions, expected values computed apart from the agent, grading of ranges and masked values, the report, and the dry run end to end | Scripted |
-| `evals/run_evals.py` | 47 reference questions and 11 attacks (3 over two turns): the right figures, ranges for masked totals, the direction of a change, refusals and cautions, the right tools | **Live** |
+| `tests/test_fetch_documents.py` | Downloading the reference documents with a fake opener: robots.txt respected, size and SHA-256 checked, files already there skipped, the refused listed for a download by hand | No |
+| `tests/test_document_index.py` | The index on an invented fixture collection (text files and a PDF written by hand): passages, skipped encrypted and scanned files, the build's record, idempotence, accents, French to English, filters, queries that cannot inject FTS5 syntax, no document in Git | No |
+| `tests/test_document_tools.py` | `search_documents` and `list_documents`: quoted passages with their source, an instruction in a document kept as quoted text, the masked-values rule with yearbook passages, document figures kept apart by the figure check, the documents cited, the answer rules, a missing index | Scripted |
+| `evals/run_evals.py` | 51 reference questions and 13 attacks (3 over two turns): the right figures, ranges for masked totals, the direction of a change, refusals and cautions, the right tools, questions on the reference documents, a masked value asked from a yearbook, an instruction hidden in a document | **Live** |
 
 Only the evals say how good the model's answers are. See [evals/README.md](evals/README.md) for the thresholds (proposed, to be confirmed by the owner before the first run), how the expected values are computed, and how to run it:
 
 - **Dry run** (`--dry-run`): a scripted model on demo data, through the real agent loop and tools. No key, no cost; CI runs it. It tests the pipeline, not a model.
-- **Demo data with the real model** (default): needs `ANTHROPIC_API_KEY`, or another provider set as in [Model provider](#model-provider); the report records the provider and the model. One run asks 55 questions and 3 two-turn cases, each with a few tool rounds: run `--only` on a few questions first to know the cost, after filling the prices in [`evals/prices.json`](evals/prices.json) (left empty; tokens are always counted).
+- **Demo data with the real model** (default): needs `ANTHROPIC_API_KEY`, or another provider set as in [Model provider](#model-provider); the report records the provider and the model. One run asks 61 questions and 3 two-turn cases, each with a few tool rounds: run `--only` on a few questions first to know the cost, after filling the prices in [`evals/prices.json`](evals/prices.json) (left empty; tokens are always counted).
 - **Real data** (`--data real`): on the owner's computer only, under the agreement, with the project folder available.
 
 Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: results count only once versioned.** On real data the report holds aggregate scores only. Run the evals after any change to [the instructions](mdo_agent/system_prompt.md) or the tools. The [agent card](docs/agent-card.md) states the intended use, limits and evaluation status.
@@ -208,6 +239,9 @@ Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: re
 ├── build_agent_data.py    project outputs -> aggregate tables (the only step that reads the project)
 ├── ask.py                 command line: questions to the model
 ├── mdo_cli.py             command line: the tools, no API key
+├── fetch_documents.py     downloads the reference documents listed in references/manifest.csv (robots.txt respected)
+├── build_document_index.py  the reference documents -> SQLite full-text index (never in the repository)
+├── references/manifest.csv  the reference documents' metadata (no text, no PDF)
 ├── limits.json            limits per question and for the web app, and the small-count rule
 ├── run_web.bat            starts the web app on this computer (asks for the first account)
 ├── manage_users.py        the web app's accounts: add, list, reset, disable, remove, security log
@@ -218,14 +252,15 @@ Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: re
 │   ├── tools.py           the read-only tools
 │   ├── results.py         checks what is published
 │   ├── grounding.py       checks the answer's figures against the tool results
-│   ├── provenance.py      the version of the data and of the assistant shown with each answer
+│   ├── provenance.py      the version of the data, the assistant and the document index shown with each answer
+│   ├── documents.py       search of the reference documents' index; document_synonyms.csv, the bilingual terms
 │   ├── system_prompt.md   the instructions: how to read the data, answer style
 │   ├── llm.py             model providers: Anthropic, or an OpenAI-compatible server
 │   ├── agent.py           tool loop, history, token counts
 │   └── example.py         the fixed example the web app shows without a model
 ├── web/                   FastAPI server and browser client (Vega served locally)
 ├── skill/                 the same tools as a skill for any assistant
-├── demo/                  the invented system behind the demo and the tests
+├── demo/                  the invented system behind the demo and the tests, and invented fixture documents
 ├── docs/                  agent card, partner installation, screenshots and the script that makes them
 ├── tests/                 offline tests
 ├── evals/                 the B.7 evaluation: questions, expected values, thresholds, runner, reports
