@@ -5,7 +5,28 @@ window.mdoChart = (function () {
   const CATEGORICAL = ["#2a78d6", "#eb6834", "#1baf7a", "#a32424", "#e5a50a", "#475467", "#8a4fbf", "#0f8b9d"];
   const ACCENT = "#c40000";
   const MARK = { line: 2, point: 64 };
+  // Years are an order, not categories: earlier years in greys from light to dark, the latest in the accent red, so that
+  // the current year stands out against the ones before it.
+  const GREYS = ["#d4d7db", "#b7bcc2", "#9aa0a8", "#7d848d", "#5f6670"];
+  function yearScale(rows, field) {
+    const years = [...new Set(rows.map((r) => r[field]))].filter((v) => v !== null && v !== undefined).sort((a, b) => a - b);
+    if (!years.length || !years.every((v) => Number.isInteger(v) && v > 1900 && v < 2200)) return null;
+    const before = years.length - 1, shown = Math.min(before, GREYS.length);
+    return { domain: years, range: [...Array(before - shown).fill(GREYS[0]), ...GREYS.slice(GREYS.length - shown), ACCENT] };
+  }
   let regions = null;
+  // Few bars and one colour: the value is written on each bar, so the reader does not have to read it off the axis.
+  const LABELLED_BARS = 12;
+  function withValues(bars, pub, field, along, vertical) {
+    const n = new Set(pub.rows.map((r) => r[along])).size;
+    if (pub.chart.series || n > LABELLED_BARS) return bars;
+    const place = vertical ? { dy: -5, baseline: "bottom" } : { dx: 4, align: "left", baseline: "middle" };
+    // No filter of its own: a second data source would lose the bars' order. Empty values draw no label.
+    const text = { mark: { type: "text", ...place, color: INK, fontSize: 11 },
+      encoding: { x: bars.encoding.x, y: bars.encoding.y, ...(bars.encoding.xOffset ? { xOffset: bars.encoding.xOffset } : {}),
+        text: { field, type: "quantitative", format: ",.1~f" } } };
+    return { layer: [bars, text] };
+  }
 
   function axisConfig() {
     return {
@@ -24,16 +45,16 @@ window.mdoChart = (function () {
     const num = (f) => ({ field: f, type: "quantitative", title: label(f) });
     const nominal = (f) => ({ field: f, type: "nominal", title: null });
     const ordered = (f) => ({ field: f, type: "ordinal", title: label(f), sort: "ascending" });
-    const colour = c.series ? { field: c.series, type: "nominal", title: null, scale: { range: CATEGORICAL } } : { value: ACCENT };
+    const colour = c.series ? { field: c.series, type: "nominal", title: null, scale: yearScale(pub.rows, c.series) || { range: CATEGORICAL } } : { value: ACCENT };
     const tip = pub.columns.map((f) => ({ field: f, title: label(f) }));
 
     if (c.type === "map") return mapSpec(pub, base);
     if (c.type === "line") {
       const periods = new Set(pub.rows.map((r) => r[c.x])).size;
       // Weeks read as a continuous axis, years as whole steps.
-      const x = c.x === "week" ? { ...num("week"), scale: { nice: false, zero: false }, axis: { format: "d", tickMinStep: 1 } } : { ...ordered(c.x), axis: { labelAngle: 0 } };
+      const x = c.x === "week" ? { ...num("week"), scale: { nice: false, zero: false }, axis: { format: "d", tickMinStep: 1, grid: false } } : { ...ordered(c.x), axis: { labelAngle: 0 } };
       const enc = { x, y: num(c.y), color: colour, tooltip: tip };
-      const layers = [{ mark: { type: "line", strokeWidth: MARK.line, interpolate: "monotone" }, encoding: enc }];
+      const layers = [{ mark: { type: "line", strokeWidth: MARK.line }, encoding: enc }];
       layers.push({ mark: { type: "point", filled: true, size: periods <= 16 ? MARK.point : 120, opacity: periods <= 16 ? 1 : 0 }, encoding: enc });
       return { ...base, layer: layers };
     }
@@ -46,7 +67,9 @@ window.mdoChart = (function () {
       if (yNumeric && c.x_time) { enc.x = { ...ordered(c.x), axis: { labelAngle: 0 } }; enc.y = num(c.y); }
       enc.color = colour;
       if (c.series) enc[yNumeric && c.x_time ? "xOffset" : "yOffset"] = { field: c.series };
-      return { ...base, height: yNumeric && c.x_time ? 300 : { step: 20 }, mark, encoding: { ...enc, tooltip: tip } };
+      const vertical = yNumeric && c.x_time;
+      const bars = { mark, encoding: { ...enc, tooltip: tip } };
+      return { ...base, height: vertical ? 300 : { step: 20 }, ...withValues(bars, pub, yNumeric ? c.y : c.x, vertical ? c.x : (yNumeric ? c.x : c.y), vertical) };
     }
     if (c.type === "scatter") {
       return { ...base, mark: { type: "point", size: 80, filled: true, color: ACCENT }, encoding: { x: num(c.x), y: num(c.y), tooltip: tip } };

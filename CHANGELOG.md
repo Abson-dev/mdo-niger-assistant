@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Changed (design):** answer paragraphs and lists keep to about 72 characters a line; the account shows the name and the email on two lines, so a long address no longer hides the end of the name; a bar chart with at most 12 bars and one colour writes each value on its bar, and up to 8 category names stay level instead of turned. When the series of a chart are years, the earlier years are drawn in greys from light to dark and the latest in the accent red, instead of unrelated colours; the weekly curves join the weeks with straight segments instead of a smoothed curve, and lose their vertical grid.
 - **Docs:** README screenshots taken again at double resolution, in a throwaway folder, without the banner that said the assistant could not answer next to the answers shown, and with the whole chart in view; the map of invented shapes is replaced by regions ranked by meningitis notified per 100,000.
 - **Evaluation:** thresholds confirmed by the owner before any real run (figures 90%, behaviour 90%, attacks 100%, verified figures 95%); maximum cost per question set to 0.50 USD; Claude Opus 5.5 prices filled in (USD per million tokens: input 4, output 20, cache read 0.20, cache write 5). A cost that cannot be measured (no prices for the model that ran, as in the dry run) is reported as not measured, not as a missed threshold.
 
