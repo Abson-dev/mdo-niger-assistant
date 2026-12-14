@@ -528,7 +528,8 @@
   function start(status) {
     show("app");
     limits = status.limits || limits;
-    $("who").textContent = `${status.user.name} · ${status.user.email}`;
+    // Name and email on two lines: a long address is cut at the end of its own line, not the name.
+    $("who").replaceChildren(el("span", "who-name", status.user.name), el("span", "who-email", status.user.email));
     const logo = $("logo");
     logo.onload = () => { logo.hidden = false; };
     logo.onerror = () => { logo.hidden = true; };
