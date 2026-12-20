@@ -80,15 +80,38 @@ The model chooses which tools to call and which columns and chart type to show. 
 
 **The sources hold no patient records, but sub-national counts (all but deaths from 1 to 4 in a district and a week) are sent to the Anthropic API (or to the model server configured, see [Model provider](#model-provider)) when a question needs them. Agree this use with the data owners before using the assistant on the real data or sharing it.** The chats are kept per account on the computer that runs the web app (`accounts.sqlite` in the state folder), visible to their owner only, and can quote those values; the browser keeps none.
 
-## Three ways to use it
+## Four ways to use it
 
 | Way | Needs | For |
 |---|---|---|
 | **Web app**: `run_web.bat` (Windows) or `python web/app.py` | `ANTHROPIC_API_KEY` | Chat, charts, maps, tables, CSV |
 | **Command line**: `python ask.py "..."` | `ANTHROPIC_API_KEY` | One question, or interactive |
 | **Skill**: [`skill/SKILL.md`](skill/SKILL.md) with `mdo_cli.py` | An assistant that loads skills, such as Claude Code | The same tools from the assistant you already use |
+| **MCP server**: `python mcp_server.py` | An MCP client, such as Claude Desktop or Claude Code | The same tools, with their cautions and provenance, in any app that speaks the Model Context Protocol ([below](#mcp-server)) |
 
 Anyone can also run the tools directly with `python mdo_cli.py`, with no API key. In the web app, **See an example** shows a complete answer with no API key and at no cost: the server writes it from the tables with the assistant's own tools ([`example.py`](mdo_agent/example.py)), on meningitis cases of the last year week by week against the three years before, cut to the same week, with the death totals that include masked district-weeks given as ranges. It is labelled as an example written by the server, and it does not count against the daily limit (screenshot below). The home page says what the figures are and are not (notified cases, not incidence; small death counts masked) and links to the example and the help pages. Each answer can be rated, thumbs up or down with an optional comment, kept with the turn and in `feedback.jsonl` in the state folder to find weak answers; the side bar shows the questions asked today against the daily limit. **How it works** and **Years and data** (from `/api/about`) say what the assistant reads, the years and their last week, the disease series, the tables, the tools with the first sentence of their description, what is masked and why, and the limits.
+
+## MCP server
+
+[`mcp_server.py`](mcp_server.py) serves the read-only tools of `mdo_cli.py` over the Model Context Protocol, so that Claude Desktop, Claude Code or another MCP client can call them. It needs no API key: the client's own model answers. A result keeps its `# caution:` lines and ends with a `# Provenance:` line (the version of the tables and of the assistant, as the web app shows it). The server also gives the client short answering rules (its instructions) and the web app's full rules as the prompt `mdo_rules`. There is no `publish_result` and no automatic figure check: the rules ask the client's model to show the rows, repeat the cautions and check each figure itself.
+
+Claude Desktop (`claude_desktop_config.json`, Settings, Developer, Edit config), with the paths of this computer:
+
+```json
+{
+  "mcpServers": {
+    "mdo-niger-data": {
+      "command": "C:\\path\\to\\mdo-agent\\python.exe",
+      "args": ["C:\\path\\to\\mdo-niger-assistant\\mcp_server.py"],
+      "env": { "MDO_AGENT_DATA": "C:\\path\\to\\mdo-niger-assistant\\demo_data" }
+    }
+  }
+}
+```
+
+Claude Code: `claude mcp add mdo-niger-data -- python mcp_server.py`, from the root of this repository.
+
+**Real tables** are served only while the data-sharing agreement is valid, as for the other ways, and only when the configuration also says which model provider the client sends the results to: `"MDO_MCP_CLIENT_PROVIDER": "anthropic"` for Claude Desktop or Claude Code, `"local"` for a model on this computer or on a host of `local_model_hosts`. It must be in the agreement's `allowed_model_providers`. The server cannot see the client's model, so this is the declaration of the person who sets it up: do not connect the server to a client whose model the agreement does not cover. The client keeps its own history of the results it received, outside this app's state folder.
 
 ## What it can answer
 
@@ -239,6 +262,7 @@ Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: re
 ├── build_agent_data.py    project outputs -> aggregate tables (the only step that reads the project)
 ├── ask.py                 command line: questions to the model
 ├── mdo_cli.py             command line: the tools, no API key
+├── mcp_server.py          the same tools over MCP, for Claude Desktop or Claude Code
 ├── fetch_documents.py     downloads the reference documents listed in references/manifest.csv (robots.txt respected)
 ├── build_document_index.py  the reference documents -> SQLite full-text index (never in the repository)
 ├── references/manifest.csv  the reference documents' metadata (no text, no PDF)
