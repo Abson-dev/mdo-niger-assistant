@@ -96,8 +96,9 @@ window.mdoChart = (function () {
       if (!res.ok) throw new Error("no map");
       regions = await res.json();
     }
-    await window.vegaEmbed(container, spec(pub), { actions: false, renderer: "svg", ast: true, expr: window.vegaInterpreter && window.vegaInterpreter.expressionInterpreter });
-    return true;
+    const shown = await window.vegaEmbed(container, spec(pub), { actions: false, renderer: "svg", ast: true, expr: window.vegaInterpreter && window.vegaInterpreter.expressionInterpreter });
+    // The view, so that the answer's report can take the chart on screen as SVG (view.toSVG()).
+    return shown.view;
   }
   return { draw, spec };
 })();
