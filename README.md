@@ -80,15 +80,44 @@ The model chooses which tools to call and which columns and chart type to show. 
 
 **The sources hold no patient records, but sub-national counts (all but deaths from 1 to 4 in a district and a week) are sent to the Anthropic API (or to the model server configured, see [Model provider](#model-provider)) when a question needs them. Agree this use with the data owners before using the assistant on the real data or sharing it.** The chats are kept per account on the computer that runs the web app (`accounts.sqlite` in the state folder), visible to their owner only, and can quote those values; the browser keeps none.
 
-## Three ways to use it
+## Four ways to use it
 
 | Way | Needs | For |
 |---|---|---|
 | **Web app**: `run_web.bat` (Windows) or `python web/app.py` | `ANTHROPIC_API_KEY` | Chat, charts, maps, tables, CSV |
 | **Command line**: `python ask.py "..."` | `ANTHROPIC_API_KEY` | One question, or interactive |
 | **Skill**: [`skill/SKILL.md`](skill/SKILL.md) with `mdo_cli.py` | An assistant that loads skills, such as Claude Code | The same tools from the assistant you already use |
+| **MCP server**: `python mcp_server.py` | An MCP client, such as Claude Desktop or Claude Code | The same tools, with their cautions and provenance, in any app that speaks the Model Context Protocol ([below](#mcp-server)) |
 
 Anyone can also run the tools directly with `python mdo_cli.py`, with no API key. In the web app, **See an example** shows a complete answer with no API key and at no cost: the server writes it from the tables with the assistant's own tools ([`example.py`](mdo_agent/example.py)), on meningitis cases of the last year week by week against the three years before, cut to the same week, with the death totals that include masked district-weeks given as ranges. It is labelled as an example written by the server, and it does not count against the daily limit (screenshot below). The home page says what the figures are and are not (notified cases, not incidence; small death counts masked) and links to the example and the help pages. Each answer can be rated, thumbs up or down with an optional comment, kept with the turn and in `feedback.jsonl` in the state folder to find weak answers; the side bar shows the questions asked today against the daily limit. **How it works** and **Years and data** (from `/api/about`) say what the assistant reads, the years and their last week, the disease series, the tables, the tools with the first sentence of their description, what is masked and why, and the limits.
+
+### Under each answer, and in the question box
+
+- **Download this answer (HTML)**, beside the CSV of the table: one file built in the browser from the answer on screen, with the question, the answer, the chart as SVG, the whole table, the cautions, the figure check, the documents cited, the provenance and the tool calls, and a banner on demo data. It holds no script and its policy loads nothing, so it opens offline and prints cleanly. Every text is escaped.
+- **Follow-up questions**: two or three buttons built by the server from the answer's tool calls and tables, with no model call ([`followups.py`](mdo_agent/followups.py)): the same by region after a national trend, the trend in the first place after a ranking, the same by region after a comparison of two years, a data question after a document search. They ask only what the tools give, never a cause, a forecast, a recommendation or a death count below the region, in the language of the question; none after an error or a refusal.
+- **@ for a place**: typing `@` in the question box lists the regions and health districts of the tables (`/api/places`: names and codes only; accents ignored; arrows, Enter or Tab, Escape). The place picked shows as a chip above the box; the server checks it against the known places (an unknown one is dropped) and gives the model a first line `[Place selected: Zinder (region)]` (`[Lieu choisi : ...]` in French), which the instructions treat as data, not an instruction. The chat keeps the question as typed.
+
+## MCP server
+
+[`mcp_server.py`](mcp_server.py) serves the read-only tools of `mdo_cli.py` over the Model Context Protocol, so that Claude Desktop, Claude Code or another MCP client can call them. It needs no API key: the client's own model answers. A result keeps its `# caution:` lines and ends with a `# Provenance:` line (the version of the tables and of the assistant, as the web app shows it). The server also gives the client short answering rules (its instructions) and the web app's full rules as the prompt `mdo_rules`. There is no `publish_result`: the client's model shows the rows. One more read-only tool, `check_answer(text, question)`, runs the web app's figure check ([`grounding.py`](mdo_agent/grounding.py)) on a draft answer against the last 40 data results and 40 document results the server returned in the session: figures verified, not found, found only in the question or in the documents, unit and direction mismatches, and the number not checked. The instructions ask the client's model to pass its draft to it and fix what it reports, and to repeat the cautions.
+
+Claude Desktop (`claude_desktop_config.json`, Settings, Developer, Edit config), with the paths of this computer:
+
+```json
+{
+  "mcpServers": {
+    "mdo-niger-data": {
+      "command": "C:\\path\\to\\mdo-agent\\python.exe",
+      "args": ["C:\\path\\to\\mdo-niger-assistant\\mcp_server.py"],
+      "env": { "MDO_AGENT_DATA": "C:\\path\\to\\mdo-niger-assistant\\demo_data" }
+    }
+  }
+}
+```
+
+Claude Code: `claude mcp add mdo-niger-data -- python mcp_server.py`, from the root of this repository.
+
+**Real tables** are served only while the data-sharing agreement is valid, as for the other ways, and only when the configuration also says which model provider the client sends the results to: `"MDO_MCP_CLIENT_PROVIDER": "anthropic"` for Claude Desktop or Claude Code, `"local"` for a model on this computer or on a host of `local_model_hosts`. It must be in the agreement's `allowed_model_providers`. The server cannot see the client's model, so this is the declaration of the person who sets it up: do not connect the server to a client whose model the agreement does not cover. The client keeps its own history of the results it received, outside this app's state folder.
 
 ## What it can answer
 
@@ -215,9 +244,11 @@ python evals/run_evals.py                               # asks the real model ea
 | `tests/test_tools.py` | Every tool against values recomputed from the tables, including its cautions and error messages | No |
 | `tests/test_publish_and_loop.py` | Chart checks and the agent loop with [scripted replies](tests/scripted_model.py), and the real SDK against a fake API | Scripted |
 | `tests/test_provenance.py` | The fingerprint and commit recorded by the build, the period of each table, the provenance under every answer and published table (web app and `ask.py`), and the refusal of a line ending on a partial year for tables without a `partial_year` column | Scripted |
-| `tests/test_web.py` | Accounts, sign-in, sessions, temporary passwords, locks, the security log, `manage_users.py`, private chats with the history taken from the server, daily limits, streaming, startup rule | Scripted |
+| `tests/test_web.py` | Accounts, sign-in, sessions, temporary passwords, locks, the security log, `manage_users.py`, private chats with the history taken from the server, daily limits, streaming, startup rule, the places endpoint, the place checked and put before the question, the follow-ups kept with the turn | Scripted |
+| `tests/test_followups.py` | The follow-up questions: built from each kind of tool call and its table, in French or English, never a cause, a forecast, a recommendation or a masked value | No |
+| `tests/test_mcp_server.py` | The MCP server: the tools and their read-only hints, cautions and provenance in each result, real data refused without the agreement and a declared provider, `check_answer` on the session's results | No |
 | `tests/test_web_pages.py` | The fixed example (no model, every figure found, masked death totals as ranges, not counted in the daily limit, never sent to the model as history), the information pages and the feedback | No |
-| `tests/test_browser.py` | The client in real Chrome or Edge under the production security policy: sign-in and temporary password, the home page and its caution, the example, the help pages, every chart type, injected HTML, CSV, chats kept on the server, feedback, usage line, phone width | Scripted |
+| `tests/test_browser.py` | The client in real Chrome or Edge under the production security policy: sign-in and temporary password, the home page and its caution, the example, the help pages, every chart type, injected HTML, CSV, the answer's HTML report (offline, escaped, no script), follow-up buttons, the @ list of places, chats kept on the server, feedback, usage line, phone width | Scripted |
 | `tests/test_real_data.py` | Every national series against the project's own table | No |
 | `tests/test_evals.py` | The evaluation itself: questions, expected values computed apart from the agent, grading of ranges and masked values, the report, and the dry run end to end | Scripted |
 | `tests/test_fetch_documents.py` | Downloading the reference documents with a fake opener: robots.txt respected, size and SHA-256 checked, files already there skipped, the refused listed for a download by hand | No |
@@ -239,6 +270,7 @@ Each run writes `evals/reports/<date>-<model>.md` and `.json`. **Commit them: re
 ├── build_agent_data.py    project outputs -> aggregate tables (the only step that reads the project)
 ├── ask.py                 command line: questions to the model
 ├── mdo_cli.py             command line: the tools, no API key
+├── mcp_server.py          the same tools over MCP, for Claude Desktop or Claude Code
 ├── fetch_documents.py     downloads the reference documents listed in references/manifest.csv (robots.txt respected)
 ├── build_document_index.py  the reference documents -> SQLite full-text index (never in the repository)
 ├── references/manifest.csv  the reference documents' metadata (no text, no PDF)

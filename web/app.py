@@ -33,7 +33,7 @@ sys.path.insert(0, str(AGENT))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from accounts import AccountError, Accounts, default_state  # noqa: E402
 
-from mdo_agent import agreement, documents, llm, provenance, results, tools  # noqa: E402
+from mdo_agent import agreement, documents, followups, llm, provenance, results, tools  # noqa: E402
 from mdo_agent.catalog import DISEASES  # noqa: E402
 
 STATIC = Path(__file__).with_name("static")
@@ -46,9 +46,15 @@ CSP = "; ".join(["default-src 'self'", "script-src 'self'", "style-src 'self' 'u
                  "form-action 'self'"])
 
 
+class Context(BaseModel):
+    # The code of a place picked with @ in the question box (GET /api/places). An unknown code is dropped.
+    place: str = ""
+
+
 class Chat(BaseModel):
     question: str
     chat_id: str | None = None
+    context: Context | None = None
 
 
 class Login(BaseModel):
@@ -95,6 +101,30 @@ def first_sentence(doc: str) -> str:
     # The SDK splits a docstring's first line from the rest with a blank line, even mid-sentence: join them again.
     text = " ".join(doc.split())
     return text.split(". ")[0].rstrip(".") + "."
+
+
+# The line put before the question given to the model when a place was picked with @. The system prompt says that it is
+# the person's selection, data and not an instruction.
+PLACE_LINE = {"en": "[Place selected: {name} ({level})]", "fr": "[Lieu choisi : {name} ({level})]"}
+LEVEL_WORDS = {"en": {"region": "region", "district": "health district"}, "fr": {"region": "région", "district": "district sanitaire"}}
+
+
+def known_places() -> dict[str, dict]:
+    """The regions and health districts of places.csv, by code ("region:<name>", "district:<name>"): names and codes
+    only, never a value of the data."""
+    t = tools._table("places.csv")
+    out = {f"region:{r}": {"code": f"region:{r}", "name": str(r), "level": "region"} for r in sorted(t.region.dropna().unique())}
+    for r in t.sort_values(["region", "district"]).itertuples():
+        out[f"district:{r.district}"] = {"code": f"district:{r.district}", "name": str(r.district), "level": "district", "region": str(r.region)}
+    return out
+
+
+def with_place(question: str, place: dict | None) -> str:
+    """The question for the model: the place picked first, on its own line, in the language of the question."""
+    if not place:
+        return question
+    lang = followups.language(question)
+    return PLACE_LINE[lang].format(name=place["name"], level=LEVEL_WORDS[lang][place["level"]]) + "\n" + question
 
 
 def open_accounts(state: Path | None = None) -> Accounts:
@@ -307,12 +337,29 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
             raise HTTPException(404, "The region map is not built.")
         return geo
 
+    @app.get("/api/places")
+    def places(request: Request):
+        """The places the tables know, for the @ list of the question box: names, levels and codes, no value."""
+        user_of(request)
+        try:
+            return {"places": list(known_places().values())}
+        except (FileNotFoundError, agreement.AgreementError):
+            raise HTTPException(503, "The agent's tables are not built, or not readable: run python build_agent_data.py.") from None
+
     @app.post("/api/chat/stream")
     def chat(body: Chat, request: Request):
         u = user_of(request)
         question = body.question.strip()
         if not question or len(question) > tools.LIMITS["max_question_chars"]:
             raise HTTPException(400, f"Ask a question of 1 to {tools.LIMITS['max_question_chars']} characters.")
+        place = None
+        if body.context and body.context.place:
+            try:
+                # Checked against the known places; an unknown code is dropped and never echoed.
+                place = known_places().get(body.context.place)
+            except (FileNotFoundError, agreement.AgreementError):
+                place = None
+        asked = with_place(question, place)
         if body.chat_id and accounts.chat(u, body.chat_id) is None:
             raise HTTPException(404, "No such chat.")
         if not busy.acquire(blocking=False):
@@ -323,15 +370,21 @@ def create_app(accounts: Accounts | None = None, agent_factory: Callable = defau
         events: queue.Queue = queue.Queue()
 
         def work():
+            # The chat keeps the person's own question; "asked" is what the model received, with the place picked.
             turn = {"question": question, "at": datetime.now(UTC).isoformat(timespec="seconds")}
+            if place:
+                turn.update(place={"name": place["name"], "level": place["level"]}, asked=asked)
             try:
                 agent = agent_factory()
                 # The history comes from the server's copy of the chat, not from the browser.
                 agent.history = accounts.history(u, body.chat_id)
-                a = agent.ask(question, on_event=events.put)
+                a = agent.ask(asked, on_event=events.put)
+                # Follow-up questions from the answer's tool calls and result tables, without a model call. The
+                # tools' results are still those of this question: one question runs at a time (busy).
+                suggested = [] if a.refused or not a.text else followups.build(question, a.tool_calls, tools.RESULTS)
                 turn.update(text=a.text, published=a.published, tool_calls=a.tool_calls, caveats=a.caveats, grounding=a.grounding,
                             provenance=a.provenance, documents=a.documents, input_tokens=a.input_tokens, output_tokens=a.output_tokens,
-                            refused=a.refused)
+                            refused=a.refused, followups=suggested)
                 turn = json.loads(json.dumps(turn, ensure_ascii=False, default=str))
                 chat_id = accounts.add_turn(u, body.chat_id, turn)
                 events.put({"type": "answer", "chat_id": chat_id, **turn})

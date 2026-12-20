@@ -326,7 +326,9 @@ class Accounts:
         n, chars = self.lim["max_history_turns"], self.lim["max_history_chars"]
         out = []
         for t in self._model_turns(c)[-n:]:
-            out += [{"role": "user", "content": t["question"][:chars]}, {"role": "assistant", "content": t["text"][:chars]}]
+            # "asked": the question as the model received it, with the place picked in the question box (web/app.py).
+            asked = t.get("asked") or t["question"]
+            out += [{"role": "user", "content": asked[:chars]}, {"role": "assistant", "content": t["text"][:chars]}]
         return out
 
     @staticmethod

@@ -8,7 +8,9 @@
     ["Is the rise real?", "Has diphtheria really increased since 2017? Give the model estimates with their confidence intervals."],
   ];
   // chats: the account's chat list from the server; current: the open chat {id, title, turns}.
-  let chats = [], current = null, running = false, limits = {};
+  let chats = [], current = null, running = false, limits = {}, synthetic = false;
+  // The Vega view of each answer's chart on screen, for the answer's report (its SVG).
+  const views = new WeakMap();
   function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; }
 
   // Small safe renderer: headings, lists, tables, bold and inline code, built as DOM nodes.
@@ -272,9 +274,153 @@
     return box;
   }
 
+  // Follow-up questions built by the server from the answer's tool calls (mdo_agent/followups.py). A click asks one.
+  function followupBox(entry) {
+    const list = entry.followups || [];
+    if (!list.length) return null;
+    const box = el("div", "followups");
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", "Suggested follow-up questions");
+    box.append(el("span", "followups-label", "Ask next:"));
+    list.forEach((q) => {
+      const b = el("button", "followup", q);
+      b.type = "button";
+      b.onclick = () => { if (running) return; $("question").value = q; ask(q); $("question").value = ""; };
+      box.append(b);
+    });
+    return box;
+  }
+
+  // ---- The answer as one HTML file: no script, inline style only, every text escaped -------------------------------
+  const REPORT_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:";
+  const REPORT_CSS = [
+    "body { margin: 2rem auto; max-width: 960px; padding: 0 1.2rem; color: #17191c; font: 14px/1.5 'Segoe UI', Roboto, Arial, sans-serif; }",
+    "h1 { margin: .2rem 0 1rem; font-size: 1.35rem; color: #22262b; }",
+    "h2 { margin: 1.6rem 0 .5rem; font-size: 1.05rem; color: #22262b; border-bottom: 1px solid #e3e3de; padding-bottom: .2rem; }",
+    "h3, h4 { margin: .8rem 0 .3rem; font-size: .96rem; color: #22262b; }",
+    ".banner { margin: 0 0 1rem; padding: .5rem .8rem; background: #fff6df; color: #855c00; border: 1px solid #f1e3bd; border-radius: 6px; font-weight: 700; }",
+    ".kicker { margin: 0; color: #9c0000; font-size: .78rem; font-weight: 700; letter-spacing: .05em; text-transform: uppercase; }",
+    ".muted, .provenance { color: #5f6670; font-size: .82rem; overflow-wrap: anywhere; }",
+    ".answer p, .answer ul, .answer ol { max-width: 72ch; }",
+    "code { background: #fdeeee; color: #9c0000; padding: 0 .25rem; border-radius: 4px; font-size: .86em; }",
+    "table { border-collapse: collapse; margin: .4rem 0 .8rem; font-size: .82rem; font-variant-numeric: tabular-nums; }",
+    "th, td { border: 1px solid #e3e3de; padding: .25rem .5rem; text-align: left; vertical-align: top; }",
+    "th { background: #f3f3f1; } td.num { text-align: right; }",
+    ".caveats { padding: .5rem .7rem .5rem 1.6rem; background: #fff6df; border-radius: 6px; font-size: .85rem; }",
+    ".grounding { margin: .3rem 0; padding: .3rem .6rem; border-radius: 6px; font-size: .85rem; }",
+    ".grounding.warn, .grounding.question { background: #fff6df; font-weight: 600; } .grounding.documents { background: #fdeeee; }",
+    ".chart svg { max-width: 100%; height: auto; }",
+    "details > summary { font-weight: 650; }",
+    "footer { margin-top: 2rem; color: #5f6670; font-size: .78rem; border-top: 1px solid #e3e3de; padding-top: .6rem; }",
+    "@media print { body { margin: 0; max-width: none; font-size: 10pt; } h2 { break-after: avoid; } table, .chart { break-inside: avoid; } a { color: inherit; } }",
+  ].join("\n");
+
+  // Vega's SVG of the chart on screen, parsed and stripped of anything that could run or load: scripts, foreign
+  // content, links and event attributes. The report's policy forbids scripts anyway.
+  function cleanSvg(markup) {
+    const doc = new DOMParser().parseFromString(markup, "image/svg+xml");
+    const svg = doc.documentElement;
+    if (!svg || svg.localName !== "svg" || doc.getElementsByTagName("parsererror").length) return null;
+    svg.querySelectorAll("script, foreignObject, iframe, image, use, a, style").forEach((n) => n.remove());
+    [svg, ...svg.querySelectorAll("*")].forEach((n) => [...n.attributes].forEach((a) => {
+      if (/^on/i.test(a.name) || /href$/i.test(a.name) || /javascript:|url\(\s*['"]?(?!#)/i.test(a.value)) n.removeAttribute(a.name);
+    }));
+    return svg;
+  }
+
+  // The whole published table, every row and column, as on screen.
+  function reportTable(pub) {
+    const t = el("table"), head = t.createTHead().insertRow(), body = t.createTBody();
+    pub.columns.forEach((c) => head.append(el("th", "", c.replace(/_/g, " "))));
+    pub.rows.forEach((r) => {
+      const tr = body.insertRow();
+      pub.columns.forEach((c) => { const td = tr.insertCell(); td.textContent = fmt(r[c], c); if (typeof r[c] === "number") td.className = "num"; });
+    });
+    return t;
+  }
+
+  // One standalone HTML file for an answer, built from the entry in memory as DOM nodes and serialized: every text of
+  // the model and the data is escaped by the serializer. No script, inline style only, and a policy that loads nothing.
+  async function reportHtml(entry) {
+    const doc = document.implementation.createHTMLDocument("");
+    doc.documentElement.lang = "en";
+    doc.head.textContent = "";
+    const meta = (attrs) => { const m = doc.createElement("meta"); Object.entries(attrs).forEach(([k, v]) => m.setAttribute(k, v)); doc.head.append(m); };
+    meta({ charset: "utf-8" });
+    meta({ "http-equiv": "Content-Security-Policy", content: REPORT_CSP });
+    meta({ name: "viewport", content: "width=device-width, initial-scale=1" });
+    const title = doc.createElement("title");
+    title.textContent = `MDO Niger assistant: ${entry.question}`.slice(0, 120);
+    const style = doc.createElement("style");
+    style.textContent = REPORT_CSS;
+    doc.head.append(title, style);
+    const b = doc.body, pv = entry.provenance || {};
+    const demo = synthetic || (pv.data && (pv.data.mode === "demo" || pv.data.synthetic));
+    if (demo) b.append(el("p", "banner", "SYNTHETIC DEMO DATA: every value is invented."));
+    b.append(el("p", "kicker", `MDO Niger assistant · answer of ${String(entry.at || new Date().toISOString()).slice(0, 10)}`));
+    b.append(el("h1", "", entry.question));
+    if (entry.place) b.append(el("p", "muted", `Place selected: ${entry.place.name} (${PLACE_LEVEL[entry.place.level] || entry.place.level})`));
+    if (entry.example) b.append(el("p", "muted", "Example · written by the server from the tables, no model"));
+    b.append(el("h2", "", "Answer"));
+    const text = el("div", "answer");
+    if (entry.text) markdown(text, entry.text); else text.append(el("p", "muted", "No text answer from the model."));
+    b.append(text);
+    const pub = entry.published;
+    if (pub) {
+      b.append(el("h2", "", pub.title || "Table"));
+      const view = views.get(entry);
+      if (view) {
+        const svg = cleanSvg(await view.toSVG().catch(() => ""));
+        if (svg) { const fig = el("div", "chart"); fig.append(doc.importNode(svg, true)); b.append(fig); }
+      }
+      if (pub.note) b.append(el("p", "muted", pub.note));
+      b.append(reportTable(pub));
+      b.append(publishedSource(pub, entry));
+    }
+    const warn = cautions(entry);
+    if (warn) { b.append(el("h2", "", "Cautions")); b.append(warn); }
+    const checks = grounding(entry);
+    b.append(el("h2", "", "Figure check"));
+    if (checks.length) checks.forEach((p) => b.append(p));
+    else b.append(el("p", "muted", entry.error ? "Not checked: the question failed." : "The answer states no figure to check."));
+    const docs = documentsBox(entry);
+    if (docs) {
+      docs.querySelectorAll("details").forEach((d) => { d.open = true; });
+      b.append(el("h2", "", "Reference documents"));
+      b.append(docs);
+    }
+    b.append(el("h2", "", "Provenance"));
+    b.append(provenanceLine(entry) || el("p", "muted", "Not recorded."));
+    const calls = sources(entry);
+    calls.open = true;
+    b.append(el("h2", "", "Tool calls"));
+    b.append(calls);
+    b.append(el("footer", "", "Written by the MDO Niger assistant from Niger's weekly notifiable disease surveillance tables. Notified cases are not "
+      + "true incidence; deaths from 1 to 4 in a district and a week are masked and totals that include them are ranges. AI can make "
+      + "mistakes: check the figure check and the sources. Sub-national figures are shared under the data owners' agreement: keep them out of anything public."));
+    return "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;
+  }
+
+  function reportButton(entry, index) {
+    const box = el("div", "answer-actions");
+    const b = el("button", "small", "Download this answer (HTML)");
+    b.type = "button";
+    b.title = "One HTML file with the question, the answer, the chart, the table, the cautions, the figure check, the sources and the tool calls. It runs no script and works offline.";
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const day = String(entry.at || new Date().toISOString()).slice(0, 10);
+        download(`mdo-niger-answer-${day}-${index + 1}.html`, await reportHtml(entry), "text/html");
+      } finally { b.disabled = false; }
+    };
+    box.append(b);
+    return box;
+  }
+
   function renderTurn(entry, index) {
     const turn = el("article", "turn");
     turn.append(el("div", "q", entry.question));
+    if (entry.place) turn.append(el("p", "place-tag", `Place selected: ${entry.place.name} (${PLACE_LEVEL[entry.place.level] || entry.place.level})`));
     if (entry.example) turn.append(el("p", "example-tag", "Example · written by the server from the tables, no model"));
     const a = el("div", "a");
     if (entry.error) a.append(el("p", "error", entry.error));
@@ -292,7 +438,8 @@
         if (pub.chart) {
           const c = el("div", "chart");
           r.append(c);
-          requestAnimationFrame(() => window.mdoChart.draw(c, pub).catch(() => c.replaceWith(el("p", "error", "The chart could not be drawn; the table below has the figures."))));
+          requestAnimationFrame(() => window.mdoChart.draw(c, pub).then((view) => { if (view) views.set(entry, view); })
+            .catch(() => c.replaceWith(el("p", "error", "The chart could not be drawn; the table below has the figures."))));
         }
         if (pub.note) r.append(el("p", "note", pub.note));
         r.append(table(pub));
@@ -305,6 +452,9 @@
       const version = provenanceLine(entry);
       if (version) a.append(version);
       a.append(sources(entry));
+      const next = followupBox(entry);
+      if (next) a.append(next);
+      a.append(reportButton(entry, index));
       a.append(feedbackBox(entry, index));
     }
     turn.append(a);
@@ -360,7 +510,8 @@
     paintAll();
   }
 
-  async function ask(question) {
+  // place: the place picked with @ in the question box, sent as its code; the server checks it.
+  async function ask(question, place) {
     if (running) return;
     if (!current) current = { id: null, title: question.slice(0, 60), turns: [] };
     running = true;
@@ -368,6 +519,7 @@
     $("welcome").hidden = true; $("info").hidden = true; $("thread").hidden = false;
     const live = el("article", "turn");
     live.append(el("div", "q", question));
+    if (place) live.append(el("p", "place-tag", `Place selected: ${place.name} (${PLACE_LEVEL[place.level] || place.level})`));
     const steps = el("ol", "steps");
     const wait = el("p", "working", "Working…");
     live.append(wait, steps);
@@ -376,7 +528,7 @@
     const entry = { question, tool_calls: [] };
     let answered = false;
     try {
-      const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, chat_id: current.id }) });
+      const res = await fetch("/api/chat/stream", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question, chat_id: current.id, ...(place ? { context: { place: place.code } } : {}) }) });
       if (res.status === 401) { boot(); throw new Error("Your session has ended: sign in again."); }
       if (!res.ok) { const j = await res.json().catch(() => ({})); throw new Error(j.detail || `The server answered ${res.status}.`); }
       const reader = res.body.getReader(), dec = new TextDecoder();
@@ -408,6 +560,100 @@
     $("thread").append(renderTurn(entry, current.turns.length - 1));
     await loadChats();
     $("thread").lastElementChild.scrollIntoView({ block: "start" });
+  }
+
+  // ---- @place: the regions and districts the tables know (GET /api/places, names and codes only) -------------------
+  const PLACE_LEVEL = { region: "region", district: "health district" };
+  const MAX_PLACES = 8;
+  let places = null, placeMatches = [], placeActive = 0, chosenPlace = null;
+  const fold = (s) => String(s).normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  async function loadPlaces() {
+    if (places) return places;
+    try { places = (await api("/api/places")).places || []; } catch (e) { return []; }
+    return places;
+  }
+  // The "@text" just before the caret: where it starts and what is typed after the @.
+  function atQuery() {
+    const q = $("question"), before = q.value.slice(0, q.selectionStart);
+    const m = before.match(/(?:^|\s)@([^@\n]{0,40})$/);
+    return m ? { start: before.length - m[1].length - 1, text: m[1] } : null;
+  }
+  function placesOpen() { return !$("place-menu").hidden; }
+  function closePlaces() {
+    placeMatches = [];
+    $("place-menu").hidden = true;
+    $("question").setAttribute("aria-expanded", "false");
+    $("question").removeAttribute("aria-activedescendant");
+  }
+  function paintPlaces() {
+    const menu = $("place-menu");
+    menu.textContent = "";
+    if (!placeMatches.length) { closePlaces(); return; }
+    placeMatches.forEach((p, i) => {
+      const li = el("li", i === placeActive ? "active" : "");
+      li.id = `place-option-${i}`;
+      li.setAttribute("role", "option");
+      li.setAttribute("aria-selected", String(i === placeActive));
+      li.append(el("span", "place-name", p.name), el("span", "place-level", p.level === "district" ? `health district, ${p.region}` : "region"));
+      // mousedown, not click: the question box keeps the focus.
+      li.addEventListener("mousedown", (e) => { e.preventDefault(); pickPlace(p); });
+      menu.append(li);
+    });
+    menu.hidden = false;
+    $("question").setAttribute("aria-expanded", "true");
+    $("question").setAttribute("aria-activedescendant", `place-option-${placeActive}`);
+  }
+  async function placeInput() {
+    if (!atQuery()) { closePlaces(); return; }
+    const all = await loadPlaces();
+    const at = atQuery();  // again: the person may have typed on while the list loaded
+    if (!at) { closePlaces(); return; }
+    const k = fold(at.text.trim());
+    const starts = all.filter((p) => fold(p.name).startsWith(k));
+    const inside = all.filter((p) => !fold(p.name).startsWith(k) && fold(p.name).includes(k));
+    placeMatches = starts.concat(inside).slice(0, MAX_PLACES);
+    placeActive = 0;
+    paintPlaces();
+  }
+  function pickPlace(p) {
+    const q = $("question"), at = atQuery();
+    if (at) {
+      const after = q.value.slice(q.selectionStart);
+      q.value = q.value.slice(0, at.start) + p.name + (after.startsWith(" ") ? "" : " ") + after;
+      const caret = at.start + p.name.length + 1;
+      q.setSelectionRange(caret, caret);
+    }
+    chosenPlace = p;
+    paintChip();
+    closePlaces();
+    q.focus();
+  }
+  function paintChip() {
+    const row = $("place-chip");
+    row.textContent = "";
+    row.hidden = !chosenPlace;
+    if (!chosenPlace) return;
+    const chip = el("span", "chip", `Place: ${chosenPlace.name} (${PLACE_LEVEL[chosenPlace.level]})`);
+    const x = el("button", "chip-remove", "×");
+    x.type = "button";
+    x.setAttribute("aria-label", `Remove the place ${chosenPlace.name}`);
+    x.onclick = () => { chosenPlace = null; paintChip(); $("question").focus(); };
+    chip.append(x);
+    row.append(chip);
+  }
+  function placeKeys(e) {
+    if (!placesOpen()) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      placeActive = (placeActive + (e.key === "ArrowDown" ? 1 : -1) + placeMatches.length) % placeMatches.length;
+      paintPlaces();
+    } else if (e.key === "Enter" || e.key === "Tab") {
+      pickPlace(placeMatches[placeActive]);
+    } else if (e.key === "Escape") {
+      closePlaces();
+    } else return;
+    // The key belongs to the list: it does not send the question nor leave the box.
+    e.preventDefault();
+    e.stopImmediatePropagation();
   }
 
   function showUsage(u) {
@@ -528,6 +774,8 @@
   function start(status) {
     show("app");
     limits = status.limits || limits;
+    synthetic = !!(status.data && status.data.synthetic);
+    places = null; chosenPlace = null; paintChip();
     // Name and email on two lines: a long address is cut at the end of its own line, not the name.
     $("who").replaceChildren(el("span", "who-name", status.user.name), el("span", "who-email", status.user.email));
     const logo = $("logo");
@@ -561,7 +809,18 @@
 
   document.querySelectorAll("[data-open]").forEach((b) => { b.onclick = () => open(b.dataset.open); });
   $("info-back").onclick = () => paintAll();
-  $("ask").addEventListener("submit", (e) => { e.preventDefault(); const q = $("question").value.trim(); if (q) { $("question").value = ""; ask(q); } });
+  $("ask").addEventListener("submit", (e) => {
+    e.preventDefault();
+    const q = $("question").value.trim();
+    if (!q) return;
+    const place = chosenPlace;
+    $("question").value = ""; chosenPlace = null; paintChip(); closePlaces();
+    ask(q, place);
+  });
+  // The @ list first: its keys must not reach the handler that sends the question on Enter.
+  $("question").addEventListener("keydown", placeKeys);
+  $("question").addEventListener("input", placeInput);
+  $("question").addEventListener("blur", closePlaces);
   $("question").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("ask").requestSubmit(); } });
   $("new-chat").onclick = () => { if (!running) { current = null; paintAll(); $("question").focus(); } };
   $("lock").addEventListener("submit", async (e) => {

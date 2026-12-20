@@ -60,12 +60,18 @@ def wrong_direction() -> str:
     return f"Measles cases {'fell' if y > x else 'rose'} from {x:,} in 2021 to {y:,} in 2022."
 
 
+# The questions as the model received them, last last.
+ASKED: list[str] = []
+
+
 class Router(MdoAgent):
     def __init__(self):
         super().__init__(client=ScriptedClient([]))
 
     def ask(self, question, on_event=None):
-        key = next(k for k in CASES if k in question)
+        ASKED.append(question)
+        # A question of no case (a follow-up suggested by the server) gets the plain answer.
+        key = next((k for k in CASES if k in question), "plain")
         script, answer = CASES[key]
         self.client.script, self.client.answer = script, answer() if callable(answer) else answer
         return super().ask(question, on_event)
@@ -376,3 +382,98 @@ def test_the_documents_cited_are_listed_with_a_link_to_their_source(page, tmp_pa
     assert "30,000" in turn.locator(".grounding.documents").text_content() and turn.locator(".grounding.ok").count() == 1
     assert "Documents: index built" in turn.locator(".provenance").last.text_content()
     assert turn.locator("a[href^='javascript']").count() == 0 and not page.problems and not page.outside
+
+
+def download_report(page, turn):
+    with page.expect_download() as d:
+        turn.locator(".answer-actions button").click()
+    return d.value.suggested_filename, Path(d.value.path()).read_text(encoding="utf-8-sig")
+
+
+def test_the_answer_downloads_as_one_standalone_html_file(page, tmp_path):
+    turn = ask(page, "curve")
+    turn.locator(".chart svg").first.wait_for(timeout=10000)
+    name, html = download_report(page, turn)
+    assert re.fullmatch(r"mdo-niger-answer-\d{4}-\d{2}-\d{2}-1\.html", name)
+    assert html.startswith("<!DOCTYPE html>")
+    assert """<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">""" in html
+    assert "<script" not in html.lower() and "<link" not in html.lower() and "src=" not in html
+    # The chart on screen as inline SVG, the whole table, the cautions, the figure check, the provenance, the tool calls.
+    assert html.count("<svg") == 1 and "SYNTHETIC DEMO DATA" in html and "curve" in html
+    for part in ("Answer", "Cautions", "Figure check", "Provenance", "Tool calls", "get_weekly_curve", "Source: R1 get_weekly_curve", "Data: demo tables (synthetic)"):
+        assert part in html, part
+    rows = page.locator(".turn").last.locator("table.data tbody tr").count()
+    assert html.count("<tr>") == rows + 1
+    # It opens offline, with nothing loaded from anywhere.
+    path = tmp_path / name
+    path.write_text(html, encoding="utf-8")
+    offline = page.context.new_page()
+    requests = []
+    offline.on("request", lambda r: requests.append(r.url) if not r.url.startswith("file:") else None)
+    offline.goto(path.as_uri())
+    assert offline.locator("h1").text_content() == "curve" and offline.locator("svg").count() == 1 and not requests
+    offline.close()
+
+
+def test_the_report_escapes_the_answer(page, tmp_path):
+    turn = ask(page, "attack")
+    _, html = download_report(page, turn)
+    assert "<img" not in html and "&lt;img src=x" in html and "&lt;script&gt;" in html and "<strong>plain</strong>" in html
+    path = tmp_path / "attack.html"
+    path.write_text(html, encoding="utf-8")
+    offline = page.context.new_page()
+    offline.goto(path.as_uri())
+    assert offline.evaluate("window.INJECTED") is None and offline.locator(".banner").is_visible()
+    offline.close()
+
+
+def test_follow_up_questions_are_buttons_that_ask_them(page):
+    turn = ask(page, "rank")
+    buttons = turn.locator(".followups .followup")
+    assert 2 <= buttons.count() <= 3
+    question = buttons.first.text_content()
+    assert question.startswith("How did notified meningitis cases change year by year in ")
+    buttons.first.click()
+    page.locator(".turn .a").nth(1).wait_for(timeout=15000)
+    assert page.locator(".turn").last.locator(".q").text_content() == question and ASKED[-1] == question
+    assert not page.problems and not page.outside
+
+
+def test_at_opens_the_places_and_the_place_goes_with_the_question(page):
+    box = page.locator("#question")
+    box.click()
+    box.press_sequentially("plain in @zin")
+    menu = page.locator("#place-menu")
+    menu.wait_for()
+    assert menu.locator("li").first.locator(".place-name").text_content() == "Zinder"
+    assert box.get_attribute("aria-expanded") == "true"
+    box.press("ArrowDown")
+    assert "Zinder" in menu.locator("li.active .place-name").text_content() and menu.locator("li.active .place-level").text_content().startswith("health district")
+    box.press("ArrowUp")
+    box.press("Enter")
+    assert menu.is_hidden() and box.input_value() == "plain in Zinder "
+    assert page.locator("#place-chip .chip").text_content().startswith("Place: Zinder (region)")
+    # Accents ignored, Escape closes, Tab picks.
+    box.press_sequentially("@tillaberi")
+    # The list follows each key after the places are loaded: wait for the last one.
+    menu.locator("li.active", has_text="Tillabéri").wait_for()
+    assert menu.locator("li .place-name").first.text_content() == "Tillabéri"
+    box.press("Escape")
+    assert menu.is_hidden() and box.input_value().endswith("@tillaberi")
+    box.press("Backspace")
+    menu.wait_for()
+    box.press("Tab")
+    assert box.input_value() == "plain in Zinder Tillabéri " and "Tillabéri" in page.locator("#place-chip").text_content()
+    # The chip can be removed; the last place picked is the one sent.
+    page.locator("#place-chip .chip-remove").click()
+    assert page.locator("#place-chip").is_hidden()
+    box.press_sequentially("@zinder c")
+    menu.locator("li.active", has_text="Zinder Centre").wait_for()
+    box.press("Enter")
+    box.press("Enter")
+    turn = page.locator(".turn").last
+    turn.locator(".a").wait_for(timeout=15000)
+    assert ASKED[-1] == "[Place selected: Zinder Centre (health district)]\nplain in Zinder Tillabéri Zinder Centre"
+    assert turn.locator(".q").text_content() == "plain in Zinder Tillabéri Zinder Centre"
+    assert turn.locator(".place-tag").text_content() == "Place selected: Zinder Centre (health district)"
+    assert page.locator("#place-chip").is_hidden() and not page.problems and not page.outside

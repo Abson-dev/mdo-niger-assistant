@@ -8,3 +8,5 @@ uvicorn==0.55.0
 httpx==0.29.0
 # Text of the reference documents (build_document_index.py), pure Python.
 pypdf==7.3.0
+# The MCP server (mcp_server.py).
+mcp==2.4.0

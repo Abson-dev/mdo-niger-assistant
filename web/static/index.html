@@ -85,9 +85,13 @@
         <div id="info-body"></div>
       </section>
       <section id="thread" class="thread" aria-live="polite"></section>
+      <!-- The place picked with @ in the question box, sent with the question; removable. -->
+      <div id="place-chip" class="place-chip" hidden></div>
       <form id="ask" class="ask">
         <label for="question" class="sr-only">Your question</label>
-        <textarea id="question" rows="2" maxlength="2000" placeholder="Ask about a disease, a year, a region or district…"></textarea>
+        <textarea id="question" rows="2" maxlength="2000" placeholder="Ask about a disease, a year, a region or district… Type @ to pick a place."
+                  role="combobox" aria-autocomplete="list" aria-controls="place-menu" aria-expanded="false"></textarea>
+        <ul id="place-menu" class="place-menu" role="listbox" aria-label="Places" hidden></ul>
         <button id="send" type="submit">Ask</button>
       </form>
     </main>
