@@ -199,8 +199,19 @@ def test_the_real_sdk_runs_the_loop():
     assert a.cache_read_tokens == 200 and a.cache_creation_tokens == 0
     first = seen[0]
     assert first["model"] == "claude-opus-5-5" and first["output_config"] == {"effort": "high"} and first["fallbacks"] == "default"
-    assert "thinking" not in first and "temperature" not in first
+    assert first["thinking"]["type"] == "adaptive" and "budget_tokens" not in first["thinking"] and "temperature" not in first
     assert first["system"][0]["cache_control"] == {"type": "ephemeral"}
     # A wrong argument goes back to the model as text it can act on.
     result = seen[1]["messages"][-1]["content"][0]
     assert result["type"] == "tool_result" and "several series" in str(result["content"])
+
+
+def test_the_whole_request_is_cached_and_thinking_blocks_are_bound():
+    """The tool loop's earlier rounds are read from the cache, and a thinking block the API cannot match to the
+    conversation (one the fallback model wrote) is dropped instead of failing the request."""
+    agent = scripted([])
+    agent.ask("q")
+    kw = agent.client.calls[0]
+    assert kw["cache_control"] == {"type": "ephemeral"}
+    assert kw["thinking"] == {"type": "adaptive", "block_binding": {"prefix_mismatch_behavior": "drop_block"}}
+    assert kw["betas"] == ["server-side-fallback-2026-07-01", "thinking-binding-controls-2026-08-01"]
