@@ -1,12 +1,12 @@
 # Runtime dependencies, pinned. conda users: environment.yml installs the same.
-anthropic==2.17.0
+anthropic==2.25.0
 pandas==3.1.2
 numpy==2.4.6
-fastapi==0.165.1
-uvicorn==0.55.0
+fastapi==0.170.1
+uvicorn==0.58.0
 # The OpenAI-compatible provider (local model servers); also used by the tests of the web app.
 httpx==0.29.0
 # Text of the reference documents (build_document_index.py), pure Python.
-pypdf==7.3.0
+pypdf==7.4.2
 # The MCP server (mcp_server.py).
-mcp==2.4.0
+mcp==2.4.1
